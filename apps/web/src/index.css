@@ -1,0 +1,1020 @@
+@import "tailwindcss";
+
+:root {
+  /* ============================================================================
+   * OMUSUBI / ONIGIRI UNIFIED DESIGN SYSTEM TOKENS
+   * ============================================================================ */
+  --ds-text-2xs: 0.65rem;
+  --ds-text-xs: 0.72rem;
+  --ds-text-sm: 0.8125rem;
+  --ds-text-base: 0.875rem;
+  --ds-text-lg: 1.05rem;
+  --ds-text-xl: 1.35rem;
+  --ds-text-2xl: 1.5rem;
+  --ds-btn-sm: 32px;
+  --ds-btn-md: 38px;
+  --ds-btn-lg: 44px;
+  --ds-r-sm: 8px;
+  --ds-r-md: 12px;
+  --ds-r-lg: 16px;
+  --ds-r-xl: 20px;
+  --ds-r-pill: 9999px;
+  --ds-gap-xs: 6px;
+  --ds-gap-sm: 10px;
+  --ds-gap-md: 14px;
+  --ds-gap-lg: 20px;
+
+  --onigiri-widget-pad: 19px;
+  --onigiri-name-fade: linear-gradient(
+    to right,
+    #000 calc(100% - 28px),
+    rgba(0, 0, 0, 0.42) calc(100% - 10px),
+    transparent 100%
+  );
+  --font-main: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --card-stroke: 1px;
+  --accent-color: #89b4fa;
+  --accent-fg: #111827;
+  --bg: #171822;
+  --fg: #e6eaf6;
+  --fg-subtle: #8e95ae;
+  --border: #34384c;
+  --border-glass: #2c3044;
+  --canvas-inset: #1b1d2b;
+  --surface-glass: #181a26;
+  --sidebar-glass: #171822;
+  --modal-glass: rgba(24, 26, 38, 0.98);
+  --surface-input: rgba(230, 234, 246, 0.06);
+  --surface-subtle: rgba(230, 234, 246, 0.045);
+  --surface-divider: rgba(230, 234, 246, 0.09);
+  --surface-blur: 0px;
+  --card-radius: 15px;
+  --heatmap-color: #3b82f6;
+  --heatmap-color-zero: #34374c;
+  --icon-color: #8e95ae;
+  --icon-color-filtered: #89b4fa;
+  --highlight-bg: #26293c;
+  --star-color: #89b4fa;
+  --empty-star-color: #555b73;
+  --new-bubble-bg: #4068b8;
+  --new-bubble-fg: #ffffff;
+  --learn-bubble-bg: #704358;
+  --learn-bubble-fg: #ffffff;
+  --review-bubble-bg: #366b66;
+  --review-bubble-fg: #ffffff;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  -webkit-text-size-adjust: 100%;
+  font-family: var(--font-main);
+  background-color: var(--bg);
+  color: var(--fg);
+  -webkit-font-smoothing: antialiased;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Crisp HD Vector / Photo Wallpaper Canvas */
+.oni-app-backdrop {
+  background-color: var(--bg);
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
+  image-rendering: high-quality;
+}
+
+/* Authentic Onigiri Bento Widget Surface */
+.onigiri-card {
+  background: var(--surface-glass);
+  backdrop-filter: blur(var(--surface-blur));
+  -webkit-backdrop-filter: blur(var(--surface-blur));
+  border: var(--card-stroke, 1px) solid var(--border-glass);
+  border-radius: var(--card-radius);
+}
+
+/* Sidebar Floating Shell */
+.oni-sidebar-shell {
+  background: var(--sidebar-glass);
+  backdrop-filter: blur(var(--surface-blur));
+  -webkit-backdrop-filter: blur(var(--surface-blur));
+  border: var(--card-stroke, 1px) solid var(--border-glass);
+  border-radius: var(--card-radius);
+}
+
+/* Floating Home & Sort Popover Menus (Screenshots 2 & 3) */
+.oni-floating-popover {
+  background: var(--bg);
+  border: 1px solid var(--border-glass);
+  border-radius: 14px;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.52);
+  color: var(--fg);
+}
+
+/* Modal Crisp Surface */
+.oni-modal-card {
+  background: var(--modal-glass);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid var(--border);
+  border-radius: calc(var(--card-radius) + 4px);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.48);
+  color: var(--fg);
+}
+
+.oni-input {
+  background: var(--surface-input);
+  border: 1px solid var(--border);
+  color: var(--fg);
+  border-radius: 11px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.oni-input:focus {
+  outline: none;
+  border-color: var(--accent-color);
+}
+
+.oni-input option {
+  background-color: var(--canvas-inset);
+  color: var(--fg);
+}
+
+.oni-eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+  line-height: 1.2;
+}
+
+.oni-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 0 7px;
+  height: 19px;
+  min-width: 22px;
+  border-radius: 999px;
+  line-height: 1;
+}
+
+.onigiri-pill-new {
+  background: var(--new-bubble-bg);
+  color: var(--new-bubble-fg);
+}
+
+.onigiri-pill-learn {
+  background: var(--learn-bubble-bg);
+  color: var(--learn-bubble-fg);
+}
+
+.onigiri-pill-review {
+  background: var(--review-bubble-bg);
+  color: var(--review-bubble-fg);
+}
+
+.oni-deck-name-fade {
+  -webkit-mask-image: var(--onigiri-name-fade);
+  mask-image: var(--onigiri-name-fade);
+}
+
+.onigiri-btn-primary {
+  background: var(--accent-color);
+  color: var(--accent-fg);
+  font-weight: 600;
+  transition: filter 0.14s ease, transform 0.12s ease;
+}
+
+.onigiri-btn-primary:hover {
+  filter: brightness(1.06);
+}
+
+.onigiri-btn-primary:active {
+  transform: scale(0.97);
+}
+
+.oni-reviewer-island {
+  background: var(--sidebar-glass);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  border: 1px solid var(--border-glass);
+  border-radius: 999px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+}
+
+/* ============================================================================
+ * AUTHENTIC ONIGIRI SETTINGS WEBUI CHROME (`.osw-*` ported from `web/settings.css`)
+ * ============================================================================ */
+.osw-window {
+  --osw-outer: #121212;
+  --osw-panel: #1c1c1c;
+  --osw-surface: #232323;
+  --osw-surface-alt: #282828;
+  --osw-inset: #2b2b2b;
+  --osw-inset-hover: #333333;
+  --osw-hairline: #323232;
+  --osw-hairline-soft: rgba(255, 255, 255, 0.06);
+  --osw-fg: #f1f2f4;
+  --osw-fg-muted: #9e9ea6;
+  --osw-fg-faint: #6e7078;
+  --osw-accent: #8ab4f8;
+  --osw-accent-fg: #121212;
+  --osw-accent-a14: rgba(138, 180, 248, 0.14);
+  --osw-accent-wash: rgba(138, 180, 248, 0.11);
+  --osw-accent-line: rgba(138, 180, 248, 0.48);
+  --osw-shadow: rgba(0, 0, 0, 0.45);
+  background: var(--osw-outer);
+  color: var(--osw-fg);
+  font-family: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+.osw-window[data-osw-light="true"] {
+  --osw-outer: #e7e8ec;
+  --osw-panel: #f5f6f8;
+  --osw-surface: #ffffff;
+  --osw-surface-alt: #f0f1f5;
+  --osw-inset: #ebecef;
+  --osw-inset-hover: #e1e3e8;
+  --osw-hairline: #dcdfe5;
+  --osw-hairline-soft: rgba(0, 0, 0, 0.05);
+  --osw-fg: #1f2124;
+  --osw-fg-muted: #5f6368;
+  --osw-fg-faint: #8a8f98;
+  --osw-accent: #1e66f5;
+  --osw-accent-fg: #ffffff;
+  --osw-accent-a14: rgba(30, 102, 245, 0.12);
+  --osw-accent-wash: rgba(30, 102, 245, 0.08);
+  --osw-accent-line: rgba(30, 102, 245, 0.42);
+  --osw-shadow: rgba(0, 0, 0, 0.12);
+}
+
+.osw-island {
+  background: var(--osw-panel);
+  border-radius: 28px;
+  border: 1px solid var(--osw-hairline-soft);
+}
+
+/* Expanding `Pronto` pill button with circular check badge (`#oswDone` in `settings.css`) */
+.osw-done-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: var(--osw-accent);
+  color: var(--osw-accent-fg);
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  cursor: pointer;
+  transition: filter 150ms ease, transform 120ms ease;
+}
+
+.osw-done-btn:hover {
+  filter: brightness(1.05);
+}
+
+.osw-done-btn-badge {
+  position: absolute;
+  right: 5px;
+  top: 5px;
+  bottom: 5px;
+  width: 30px;
+  border-radius: 999px;
+  background: var(--osw-panel);
+  color: var(--osw-accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: width 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.osw-done-btn:hover .osw-done-btn-badge {
+  width: calc(100% - 10px);
+}
+
+/* Rectangular Soft Switch (`MODO DINÂMICO` in Screenshot 5) */
+.osw-sq-switch {
+  position: relative;
+  width: 38px;
+  height: 21px;
+  border-radius: 7px;
+  background: var(--osw-inset);
+  border: 1px solid var(--osw-hairline);
+  transition: background-color 150ms ease, border-color 150ms ease;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.osw-sq-switch.is-on {
+  background: var(--osw-accent);
+  border-color: var(--osw-accent);
+}
+
+.osw-sq-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 15px;
+  height: 15px;
+  border-radius: 5px;
+  background: #ffffff;
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.osw-sq-switch.is-on::after {
+  transform: translateX(17px);
+}
+
+/* 3 Theme Style Watermarked Cards (`Onigiri`, `Kome (米)`, `Shima (島)` — Screenshot 6) */
+.osw-theme-style-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 92px;
+  padding: 18px 20px;
+  border-radius: 16px;
+  background: var(--osw-surface);
+  border: 1.5px solid var(--osw-hairline);
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.osw-theme-style-card:hover {
+  background: var(--osw-surface-alt);
+}
+
+.osw-theme-style-card.is-selected {
+  border-color: var(--osw-accent-line);
+  background: linear-gradient(135deg, var(--osw-surface) 45%, var(--osw-accent-wash) 100%);
+  box-shadow: 0 0 0 1px var(--osw-accent-a14);
+}
+
+.osw-theme-style-watermark {
+  position: absolute;
+  right: 12px;
+  bottom: -14px;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0.14;
+  color: var(--osw-fg);
+  transition: opacity 180ms ease, transform 220ms ease, color 180ms ease;
+}
+
+.osw-theme-style-card.is-selected .osw-theme-style-watermark {
+  opacity: 0.24;
+  color: var(--osw-accent);
+}
+
+.osw-theme-style-card:hover .osw-theme-style-watermark {
+  transform: scale(1.05) rotate(-3deg);
+}
+
+/* Official 3-Wave Curved Color Swatch Tiles (`TEMAS OFICIAIS` — Screenshot 6) */
+.osw-theme-art-wrap {
+  position: relative;
+  width: 100%;
+  height: 0;
+  padding-bottom: 100%;
+}
+
+.osw-theme-art,
+.osw-theme-peek {
+  position: absolute;
+  inset: 0;
+  border-radius: 16px;
+}
+
+.osw-theme-art {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: 2;
+  transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 200ms ease;
+}
+
+.osw-theme-tile:hover .osw-theme-art {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 18px var(--osw-shadow);
+}
+
+.osw-theme-tile.is-active .osw-theme-art {
+  box-shadow: 0 0 0 2.5px var(--osw-accent), 0 8px 20px var(--osw-shadow);
+}
+
+.osw-theme-band {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.osw-theme-band + .osw-theme-band {
+  margin-top: -14px;
+  border-radius: 50% 50% 0 0 / 14px 14px 0 0;
+}
+
+.osw-theme-peek {
+  border: 1px solid var(--osw-hairline-soft);
+  opacity: 0;
+  transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease;
+}
+
+.osw-theme-peek-a {
+  z-index: 0;
+}
+
+.osw-theme-peek-b {
+  z-index: 1;
+}
+
+.osw-theme-tile:hover .osw-theme-peek-b {
+  opacity: 0.9;
+  transform: translate(6px, 5px) rotate(3.5deg);
+}
+
+.osw-theme-tile:hover .osw-theme-peek-a {
+  opacity: 0.75;
+  transform: translate(-6px, 8px) rotate(-4.5deg);
+}
+
+.osw-theme-hold-pill {
+  position: relative;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(15, 20, 32, 0.88);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+.osw-theme-hold-fill {
+  position: absolute;
+  inset: 0;
+  width: 0%;
+  background: var(--osw-accent-a14, rgba(138, 180, 248, 0.35));
+  background-color: color-mix(in srgb, var(--osw-accent, #8ab4f8) 42%, transparent);
+  pointer-events: none;
+  transition: width 3s linear;
+}
+
+.osw-theme-hold-pill.is-holding .osw-theme-hold-fill {
+  width: 100%;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--surface-divider);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border);
+}
+
+.pb-safe {
+  padding-bottom: max(0.85rem, env(safe-area-inset-bottom));
+}
+
+/* ============================================================================
+ * AUTHENTIC ONIGIRI DECK OVERVIEW CARD (`.oni-ov-*` scaled to match app proportions)
+ * ============================================================================ */
+.oni-ov-shell {
+  width: 100%;
+  min-height: calc(100dvh - 80px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 14px 12px 32px;
+}
+
+.oni-ov-column {
+  width: 100%;
+  max-width: 332px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.oni-ov-column.is-minimal {
+  max-width: 310px;
+}
+
+.oni-ov-column.is-hero {
+  max-width: 390px;
+}
+
+.oni-ov-back-row {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 8px;
+}
+
+.oni-ov-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--fg-subtle);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.oni-ov-back-btn:hover {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  border-color: var(--border-glass);
+}
+
+.oni-ov-title {
+  font-family: var(--font-title, var(--font-main));
+  font-size: 1.4rem;
+  font-weight: 600;
+  line-height: 1.24;
+  letter-spacing: -0.01em;
+  text-align: center;
+  margin: 0 0 14px 0;
+  color: var(--fg);
+  word-break: break-word;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.oni-ov-stats-card {
+  background: var(--surface-glass);
+  backdrop-filter: blur(var(--ov-box-blur, var(--surface-blur)));
+  -webkit-backdrop-filter: blur(var(--ov-box-blur, var(--surface-blur)));
+  border: var(--ov-box-border, 1px) solid var(--border-glass);
+  border-radius: var(--ov-box-radius, 18px);
+  padding: 12px 18px 16px;
+  transition: border-radius 0.2s ease, opacity 0.2s ease, border-color 0.2s ease;
+}
+
+.oni-ov-stats-card.is-minimal {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: transparent;
+  padding: 6px 4px 10px;
+}
+
+.oni-ov-stat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--surface-divider);
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.oni-ov-stat-row.is-last {
+  border-bottom-color: var(--surface-divider);
+}
+
+.oni-ov-bubble {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 46px;
+  padding: 3.5px 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.oni-ov-bubble.is-new {
+  background: var(--new-bubble-bg);
+  color: var(--new-bubble-fg);
+}
+
+.oni-ov-bubble.is-learn {
+  background: var(--learn-bubble-bg);
+  color: var(--learn-bubble-fg);
+}
+
+.oni-ov-bubble.is-review {
+  background: var(--review-bubble-bg);
+  color: var(--review-bubble-fg);
+}
+
+.oni-ov-progress {
+  margin-top: 12px;
+}
+
+.oni-ov-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.oni-ov-progress-pct {
+  color: var(--accent-color);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.oni-ov-progress-track {
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  margin: 8px 0 6px;
+  overflow: hidden;
+}
+
+.oni-ov-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-color);
+  transition: width 0.25s ease;
+}
+
+.oni-ov-progress-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--fg-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.oni-ov-details {
+  margin-top: 8px;
+}
+
+.oni-ov-details-summary-wrap {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.oni-ov-details-summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--fg-subtle);
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.15s ease;
+}
+
+.oni-ov-details-summary::-webkit-details-marker {
+  display: none;
+}
+
+.oni-ov-details-summary:hover {
+  color: var(--fg);
+}
+
+.oni-ov-details-caret {
+  display: inline-block;
+  font-size: 10px;
+  line-height: 1;
+  transition: transform 0.16s ease;
+}
+
+.oni-ov-details[open] .oni-ov-details-caret {
+  transform: rotate(90deg);
+}
+
+.oni-ov-details-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 14px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--surface-divider);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.oni-ov-details-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.oni-ov-details-label {
+  color: var(--fg-subtle);
+}
+
+.oni-ov-details-value {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.oni-ov-learning-btn {
+  margin-top: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 13px;
+  border: 1px solid var(--border-glass);
+  background: color-mix(in srgb, var(--fg) 2.5%, transparent);
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.oni-ov-learning-btn:hover {
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  border-color: var(--border);
+}
+
+.oni-ov-learning-highlight {
+  color: color-mix(in srgb, var(--learn-bubble-bg) 62%, var(--fg) 38%);
+  font-weight: 600;
+}
+
+.oni-ov-congrats {
+  padding: 10px 4px 8px;
+  text-align: center;
+  border-bottom: 1px solid var(--surface-divider);
+}
+
+.oni-ov-study-btn {
+  margin-top: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 18px;
+  border-radius: 9999px;
+  font-size: 14px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: filter 0.15s ease, transform 0.12s ease, background-color 0.15s ease;
+}
+
+.oni-ov-study-btn:hover {
+  filter: brightness(1.06);
+}
+
+.oni-ov-study-btn:active {
+  transform: scale(0.985);
+}
+
+.oni-ov-actions-stack {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.oni-ov-actions-row {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr 1fr;
+  gap: 8px;
+}
+
+.oni-ov-action-btn {
+  min-height: 46px;
+  padding: 8px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--border-glass);
+  background: var(--surface-glass);
+  backdrop-filter: blur(var(--surface-blur));
+  -webkit-backdrop-filter: blur(var(--surface-blur));
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.oni-ov-action-btn:hover,
+.oni-ov-reveal-btn:hover {
+  background: var(--highlight-bg);
+  border-color: var(--border);
+}
+
+.oni-ov-action-btn:active,
+.oni-ov-reveal-btn:active {
+  transform: scale(0.985);
+}
+
+.oni-ov-reveal-btn {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-glass);
+  background: var(--surface-glass);
+  backdrop-filter: blur(var(--surface-blur));
+  -webkit-backdrop-filter: blur(var(--surface-blur));
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.oni-ov-drawer-panel {
+  border-radius: 14px;
+  border: 1px solid var(--border-glass);
+  background: var(--surface-glass);
+  padding: 12px 14px;
+  color: var(--fg);
+}
+
+@media (max-width: 420px) {
+  .oni-ov-column,
+  .oni-ov-column.is-minimal,
+  .oni-ov-column.is-hero {
+    max-width: 100%;
+  }
+  .oni-ov-stats-card {
+    padding: 12px 14px 14px;
+  }
+  .oni-ov-action-btn {
+    font-size: 11.5px;
+    padding: 7px 6px;
+  }
+}
+
+/* ============================================================================
+ * MOBILE-FIRST REVIEWER (3D FLIP, FOLDED CORNER & AUDIO WAVEFORM)
+ * ============================================================================ */
+.oni-mobile-reviewer {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  touch-action: pan-y;
+}
+
+.oni-mobile-scene {
+  perspective: 1400px;
+}
+
+.oni-mobile-flip-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.oni-mobile-flip-inner.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.oni-mobile-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: 26px;
+  overflow: hidden;
+}
+
+.oni-mobile-face-back {
+  transform: rotateY(180deg);
+}
+
+@keyframes oniWavePulse {
+  0%, 100% {
+    transform: scaleY(0.45);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.oni-wave-bar {
+  transform-origin: center;
+  transition: transform 0.2s ease, opacity 0.2s ease;
+}
+
+.oni-wave-bar.is-playing {
+  animation: oniWavePulse 0.78s ease-in-out infinite;
+}
+
+/* Cloze, Math & Image Occlusion styling inside MobileReviewer */
+.oni-mobile-card-html .cloze-blank {
+  display: inline-block;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent-color) 18%, transparent);
+  color: var(--accent-color);
+  font-weight: 800;
+}
+
+.oni-mobile-card-html .cloze-active {
+  display: inline-block;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  font-weight: 800;
+}
+
+.oni-mobile-card-html .kortex-io-stage,
+.oni-mobile-card-html .omusubi-io-stage {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+.oni-mobile-card-html .kortex-io-svg,
+.oni-mobile-card-html .omusubi-io-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.oni-mobile-card-html .io-mask-target {
+  fill: #ef4444;
+  stroke: #ffffff;
+  stroke-width: 0.6;
+}
+
+.oni-mobile-card-html .io-mask-other {
+  fill: #f59e0b;
+  stroke: #ffffff;
+  stroke-width: 0.5;
+}
+
+.oni-mobile-card-html .io-mask-revealed {
+  fill: rgba(34, 197, 94, 0.22);
+  stroke: #22c55e;
+  stroke-width: 0.8;
+}
+
+.oni-mobile-card-html.io-masks-hidden .kortex-io-svg,
+.oni-mobile-card-html.io-masks-hidden .omusubi-io-svg {
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.oni-mobile-card-html .kortex-io-toggle-btn,
+.oni-mobile-card-html .omusubi-io-toggle-btn {
+  margin-top: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.16);
+  color: inherit;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  cursor: pointer;
+}

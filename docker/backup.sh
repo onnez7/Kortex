@@ -1,0 +1,70 @@
+#!/bin/sh
+set -eu
+
+DATA_DIR="${KORTEX_DATA_DIR:-${OMUSUBI_DATA_DIR:-/data}}"
+BACKUP_DIR="${DATA_DIR}/backups"
+RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
+MIN_KEEP="${BACKUP_MIN_KEEP:-3}"
+STAMP="$(date +%Y%m%d-%H%M%S)"
+TMP_SQLITE="${BACKUP_DIR}/.db-${STAMP}.sqlite"
+TMP_TAR="${BACKUP_DIR}/.kortex-full-${STAMP}.tar"
+TMP_ARCHIVE="${BACKUP_DIR}/.kortex-full-${STAMP}.tar.zst"
+ARCHIVE="${BACKUP_DIR}/kortex-full-${STAMP}.tar.zst"
+
+cleanup() {
+  rm -f "${TMP_SQLITE}" "${TMP_TAR}" "${TMP_ARCHIVE}"
+}
+trap cleanup EXIT INT TERM
+
+mkdir -p "${BACKUP_DIR}"
+
+DB_FILE=""
+if [ -f "${DATA_DIR}/kortex.sqlite" ]; then
+  DB_FILE="${DATA_DIR}/kortex.sqlite"
+elif [ -f "${DATA_DIR}/omusubi.sqlite" ]; then
+  DB_FILE="${DATA_DIR}/omusubi.sqlite"
+fi
+
+if [ -z "${DB_FILE}" ]; then
+  echo "[Kortex Backup] Nenhum banco SQLite encontrado em ${DATA_DIR}; pulando."
+  exit 0
+fi
+
+# 1. Consistent online snapshot using SQLite VACUUM INTO with busy timeout
+sqlite3 "${DB_FILE}" "PRAGMA busy_timeout=30000; VACUUM INTO '${TMP_SQLITE}';"
+
+# 2. Bundle snapshot + media directory (if present) without masking tar errors
+if [ -d "${DATA_DIR}/media" ]; then
+  tar -cf "${TMP_TAR}" -C "${BACKUP_DIR}" ".db-${STAMP}.sqlite" -C "${DATA_DIR}" media
+else
+  tar -cf "${TMP_TAR}" -C "${BACKUP_DIR}" ".db-${STAMP}.sqlite"
+fi
+
+# 3. Compress & verify archive integrity before moving into final path atomically
+zstd -q -T0 -o "${TMP_ARCHIVE}" "${TMP_TAR}"
+zstd -t -q "${TMP_ARCHIVE}"
+mv "${TMP_ARCHIVE}" "${ARCHIVE}"
+
+rm -f "${TMP_SQLITE}" "${TMP_TAR}"
+echo "[Kortex Backup] Snapshot verificado e salvo em ${ARCHIVE}"
+
+# 4. Prune old archives while ALWAYS keeping at least the latest MIN_KEEP snapshots
+COUNT=0
+for f in $(ls -1t "${BACKUP_DIR}"/kortex-full-*.tar.zst "${BACKUP_DIR}"/omusubi-full-*.tar.zst 2>/dev/null || true); do
+  COUNT=$((COUNT + 1))
+  if [ "${COUNT}" -le "${MIN_KEEP}" ]; then
+    continue
+  fi
+  if [ -n "$(find "${f}" -mtime +"${RETENTION_DAYS}" 2>/dev/null || true)" ]; then
+    rm -f "${f}"
+  fi
+done
+
+# 5. Also cap manual SQLite snapshots created via UI/API (keep newest 10)
+MANUAL_COUNT=0
+for f in $(ls -1t "${BACKUP_DIR}"/backup-*.sqlite 2>/dev/null || true); do
+  MANUAL_COUNT=$((MANUAL_COUNT + 1))
+  if [ "${MANUAL_COUNT}" -gt 10 ]; then
+    rm -f "${f}"
+  fi
+done

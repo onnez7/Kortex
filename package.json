@@ -1,0 +1,27 @@
+{
+  "name": "kortex-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "description": "Kortex — Cross-Platform Spaced Repetition App (FSRS + Offline-First PWA, Desktop, Mobile & Self-Hosted Docker)",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=24.0.0",
+    "pnpm": ">=12.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @kortex/server --filter @kortex/web dev",
+    "dev:server": "pnpm --filter @kortex/server dev",
+    "dev:web": "pnpm --filter @kortex/web dev",
+    "build": "pnpm --filter @kortex/shared build && pnpm --filter @kortex/web build && pnpm --filter @kortex/server build",
+    "typecheck": "pnpm --filter @kortex/shared build && pnpm --filter @kortex/server build && pnpm --filter @kortex/web exec tsc -b --noEmit",
+    "test": "pnpm --filter @kortex/shared build && pnpm --filter @kortex/shared test && pnpm --filter @kortex/server build && pnpm --filter @kortex/server test",
+    "desktop:dev": "pnpm --filter @kortex/desktop dev",
+    "desktop:build": "pnpm --filter @kortex/desktop build",
+    "mobile:sync": "pnpm --filter @kortex/mobile sync"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}

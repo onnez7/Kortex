@@ -1,0 +1,21 @@
+{
+  "name": "@kortex/shared",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json --watch",
+    "test": "node --test dist/__tests__/shared.test.js"
+  },
+  "dependencies": {
+    "ts-fsrs": "^5.2.3"
+  }
+}

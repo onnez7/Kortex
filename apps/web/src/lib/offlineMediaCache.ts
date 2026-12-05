@@ -1,0 +1,257 @@
+import type { Note } from '@kortex/shared';
+import { getAuthToken, getServerBaseUrl, resolveMediaUrl } from './apiClient.js';
+import { getNetworkStatus } from './nativeBridge.js';
+
+const CACHE_NAME = 'kortex-offline-media-v1';
+
+export interface OfflineMediaCacheStats {
+  supported: boolean;
+  fileCount: number;
+  estimatedBytes: number;
+}
+
+function isCacheSupported(): boolean {
+  return typeof window !== 'undefined' && 'caches' in window;
+}
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/**
+ * Extracts all `[sound:...]` and `<img src="...">` media filenames referenced by notes.
+ */
+export function extractReferencedMediaFilenames(notes: Note[]): string[] {
+  const found = new Set<string>();
+  const soundRe = /\[sound:([^\]]+)\]/gi;
+  const imgRe = /<img[^>]+src=["']([^"']+)["']/gi;
+
+  for (const note of notes) {
+    if (note.deleted) continue;
+    for (const val of Object.values(note.fields || {})) {
+      if (!val) continue;
+      let m: RegExpExecArray | null;
+      soundRe.lastIndex = 0;
+      while ((m = soundRe.exec(val)) !== null) {
+        const name = safeDecode(m[1].trim());
+        if (name && !name.startsWith('http://') && !name.startsWith('https://')) {
+          found.add(name);
+        }
+      }
+      imgRe.lastIndex = 0;
+      while ((m = imgRe.exec(val)) !== null) {
+        const src = m[1].trim();
+        if (
+          src &&
+          !src.startsWith('data:') &&
+          !src.startsWith('blob:') &&
+          !src.startsWith('http://') &&
+          !src.startsWith('https://') &&
+          !src.startsWith('/assets/')
+        ) {
+          found.add(safeDecode(src.replace(/^\/api\/media\//i, '').split('?')[0]));
+        }
+      }
+    }
+  }
+  return Array.from(found);
+}
+
+function cacheKeyForFilename(filename: string): string {
+  return `https://kortex-offline.local/media/${encodeURIComponent(filename)}`;
+}
+
+/**
+ * Downloads media files from the server into Cache Storage so audio & images play 100% offline.
+ * Uses Authorization headers (avoiding `?token=` in URLs) and FIFO eviction when cache reaches `maxCacheMb`.
+ */
+export async function cacheMediaFilesOffline(
+  filenames: string[],
+  opts: {
+    wifiOnly?: boolean;
+    maxCacheMb?: number;
+    onProgress?: (done: number, total: number, currentFile: string) => void;
+  } = {}
+): Promise<{ ok: boolean; cached: number; skipped: number; failed: number; message: string }> {
+  if (!isCacheSupported()) {
+    return {
+      ok: false,
+      cached: 0,
+      skipped: 0,
+      failed: filenames.length,
+      message: 'Cache offline de mídia não suportado neste ambiente.',
+    };
+  }
+
+  const net = await getNetworkStatus();
+  if (!net.connected) {
+    return {
+      ok: false,
+      cached: 0,
+      skipped: filenames.length,
+      failed: 0,
+      message: 'Sem conexão com a internet para baixar as mídias agora.',
+    };
+  }
+  if (opts.wifiOnly && !net.isWifi) {
+    return {
+      ok: false,
+      cached: 0,
+      skipped: filenames.length,
+      failed: 0,
+      message: 'Download pausado: a opção "Baixar mídias apenas no Wi-Fi" está ativa.',
+    };
+  }
+
+  const cache = await caches.open(CACHE_NAME);
+  const maxBytes = Math.max(50, opts.maxCacheMb || 500) * 1024 * 1024;
+  let stats = await getOfflineMediaCacheStats();
+  let usedBytes = stats.estimatedBytes;
+
+  const base = getServerBaseUrl();
+  const token = getAuthToken();
+  const fetchHeaders: HeadersInit | undefined = token ? { Authorization: `Bearer ${token}` } : undefined;
+
+  let cached = 0;
+  let skipped = 0;
+  let failed = 0;
+  const total = filenames.length;
+
+  for (let i = 0; i < total; i++) {
+    const filename = safeDecode(filenames[i]);
+    opts.onProgress?.(i, total, filename);
+    const key = cacheKeyForFilename(filename);
+    const existing = await cache.match(key);
+    if (existing) {
+      skipped++;
+      continue;
+    }
+
+    try {
+      const cleanUrl = `${base}/api/media/${encodeURIComponent(filename)}`;
+      const res = await fetch(cleanUrl, { credentials: 'include', headers: fetchHeaders });
+      if (!res.ok) {
+        failed++;
+        continue;
+      }
+      const blob = await res.blob();
+
+      // Evict oldest entries if adding this file would exceed `maxBytes`
+      if (usedBytes + blob.size > maxBytes) {
+        const keys = await cache.keys();
+        for (const oldReq of keys) {
+          if (usedBytes + blob.size <= maxBytes) break;
+          const oldRes = await cache.match(oldReq);
+          const oldSize = Number(oldRes?.headers.get('X-Kortex-Size') || oldRes?.headers.get('Content-Length') || 0);
+          await cache.delete(oldReq);
+          usedBytes = Math.max(0, usedBytes - (Number.isFinite(oldSize) ? oldSize : 0));
+        }
+      }
+
+      usedBytes += blob.size;
+      const stored = new Response(blob, {
+        status: 200,
+        headers: {
+          'Content-Type': res.headers.get('Content-Type') || 'application/octet-stream',
+          'X-Kortex-Size': String(blob.size),
+        },
+      });
+      await cache.put(key, stored);
+      cached++;
+    } catch {
+      failed++;
+    }
+  }
+
+  opts.onProgress?.(total, total, '');
+  stats = await getOfflineMediaCacheStats();
+  return {
+    ok: true,
+    cached,
+    skipped,
+    failed,
+    message:
+      total === 0
+        ? 'Seus cartões não possuem arquivos de mídia externos para baixar.'
+        : `Download concluído! ${cached} baixados, ${skipped} já em cache${failed ? `, ${failed} indisponíveis` : ''} (${(stats.estimatedBytes / (1024 * 1024)).toFixed(1)} MB em cache).`,
+  };
+}
+
+/**
+ * Resolves a media filename or URL, returning a Blob URL from offline cache when available,
+ * otherwise falling back to the live authenticated server URL.
+ */
+export async function resolveOfflineAwareMediaUrl(filenameOrUrl: string): Promise<{
+  url: string;
+  revoke?: () => void;
+}> {
+  if (!filenameOrUrl) return { url: '' };
+  const cleanName = safeDecode(
+    filenameOrUrl
+      .replace(/^https?:\/\/[^/]+/i, '')
+      .replace(/^\/api\/media\//i, '')
+      .split('?')[0]
+      .trim()
+  );
+
+  if (isCacheSupported() && cleanName && !filenameOrUrl.startsWith('data:') && !filenameOrUrl.startsWith('blob:')) {
+    try {
+      const cache = await caches.open(CACHE_NAME);
+      const hit = await cache.match(cacheKeyForFilename(cleanName));
+      if (hit) {
+        const blob = await hit.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        return {
+          url: objectUrl,
+          revoke: () => URL.revokeObjectURL(objectUrl),
+        };
+      }
+    } catch {
+      // Fallback to network URL
+    }
+  }
+
+  return { url: resolveMediaUrl(filenameOrUrl) };
+}
+
+export async function getOfflineMediaCacheStats(): Promise<OfflineMediaCacheStats> {
+  if (!isCacheSupported()) {
+    return { supported: false, fileCount: 0, estimatedBytes: 0 };
+  }
+  try {
+    const cache = await caches.open(CACHE_NAME);
+    const keys = await cache.keys();
+    let totalBytes = 0;
+    for (const req of keys) {
+      const res = await cache.match(req);
+      if (!res) continue;
+      const sizeHeader =
+        res.headers.get('X-Kortex-Size') ||
+        res.headers.get('X-Omusubi-Size') ||
+        res.headers.get('Content-Length');
+      if (sizeHeader && Number.isFinite(Number(sizeHeader))) {
+        totalBytes += Number(sizeHeader);
+      } else {
+        const blob = await res.clone().blob();
+        totalBytes += blob.size;
+      }
+    }
+    return {
+      supported: true,
+      fileCount: keys.length,
+      estimatedBytes: totalBytes,
+    };
+  } catch {
+    return { supported: true, fileCount: 0, estimatedBytes: 0 };
+  }
+}
+
+export async function clearOfflineMediaCache(): Promise<void> {
+  if (!isCacheSupported()) return;
+  await caches.delete(CACHE_NAME).catch(() => {});
+  await caches.delete('omusubi-offline-media-v1').catch(() => {});
+}

@@ -1,0 +1,44 @@
+# Dependencies & builds
+node_modules/
+dist/
+build/
+dev-dist/
+apps/web/dev-dist/
+.turbo/
+coverage/
+*.tsbuildinfo
+
+# Logs & OS junk
+*.log
+.DS_Store
+Thumbs.db
+
+# Secrets & environment files (never commit!)
+.env
+.env.local
+.env.*
+!.env.example
+docker/.env
+docker/.env.*
+!docker/.env.example
+
+# Runtime data, SQLite databases & backups
+data/
+apps/server/data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.tar.zst
+
+# Native platform build artifacts & signing keys
+apps/desktop/src-tauri/target/
+apps/mobile/android/
+apps/mobile/ios/
+*.apk
+*.aab
+*.ipa
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key

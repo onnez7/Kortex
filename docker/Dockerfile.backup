@@ -1,0 +1,14 @@
+# Lightweight dedicated backup sidecar (no runtime apk installs on boot)
+FROM alpine:3.21
+
+RUN apk add --no-cache sqlite zstd tar tzdata && \
+    mkdir -p /data && \
+    chown -R 1000:1000 /data
+
+COPY docker/backup.sh /usr/local/bin/kortex-backup
+RUN chmod +x /usr/local/bin/kortex-backup
+
+USER 1000:1000
+
+ENTRYPOINT ["/bin/sh", "-c"]
+CMD ["INTERVAL=${BACKUP_INTERVAL_SECONDS:-86400}; while true; do sleep \"$INTERVAL\"; /usr/local/bin/kortex-backup; done"]

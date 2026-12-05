@@ -1,0 +1,76 @@
+services:
+  kortex:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: kortex-server
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 256
+    mem_limit: 2g
+    ports:
+      # Por padrão vincula em 127.0.0.1 (ideal atrás de Cloudflare Tunnel / Caddy / Nginx).
+      # Para expor na LAN do servidor dedicado, defina KORTEX_BIND_HOST=0.0.0.0 no .env
+      - "${KORTEX_BIND_HOST:-127.0.0.1}:${KORTEX_PORT:-3080}:3080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - TZ=${TZ:-America/Sao_Paulo}
+      - NODE_ENV=production
+      - PORT=3080
+      - KORTEX_DATA_DIR=/data
+      - KORTEX_TRUST_PROXY=${KORTEX_TRUST_PROXY:-true}
+      - KORTEX_ADMIN_USER=${KORTEX_ADMIN_USER:-admin}
+      - KORTEX_ADMIN_USERS=${KORTEX_ADMIN_USERS:-admin}
+      - KORTEX_ADMIN_PASSWORD=${KORTEX_ADMIN_PASSWORD:?Defina KORTEX_ADMIN_PASSWORD em docker/.env}
+      - KORTEX_JWT_SECRET=${KORTEX_JWT_SECRET:?Defina KORTEX_JWT_SECRET (minimo 32 chars) em docker/.env}
+      - KORTEX_ALLOW_REGISTER=${KORTEX_ALLOW_REGISTER:-false}
+      - KORTEX_ALLOWED_ORIGINS=${KORTEX_ALLOWED_ORIGINS:-https://anki.orizn.digital,https://kortex.orizn.digital}
+      - LEARNHOUSE_INTERNAL_URL=${LEARNHOUSE_INTERNAL_URL:-http://host.docker.internal:8090}
+      - LEARNHOUSE_PUBLIC_URL=${LEARNHOUSE_PUBLIC_URL:-https://academy.orizn.digital}
+      - LEARNHOUSE_TIMEOUT_MS=${LEARNHOUSE_TIMEOUT_MS:-10000}
+    volumes:
+      - kortex_data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Sidecar dedicado de backup: cria snapshots consistentes (.tar.zst) com verificação de integridade
+  kortex-backup:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.backup
+    container_name: kortex-backup
+    restart: unless-stopped
+    depends_on:
+      kortex:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 64
+    mem_limit: 512m
+    environment:
+      - TZ=${TZ:-America/Sao_Paulo}
+      - KORTEX_DATA_DIR=/data
+      - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-14}
+      - BACKUP_MIN_KEEP=${BACKUP_MIN_KEEP:-3}
+      - BACKUP_INTERVAL_SECONDS=${BACKUP_INTERVAL_SECONDS:-86400}
+    volumes:
+      - kortex_data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+volumes:
+  # Se estiver migrando de um servidor antigo com volume `omusubi_data`,
+  # você pode reutilizá-lo adicionando `external: true` e `name: docker_omusubi_data`.
+  kortex_data:

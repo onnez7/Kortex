@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="csky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#93c5fd"/>
+      <stop offset="52%" stop-color="#dbeafe"/>
+      <stop offset="100%" stop-color="#fef3c7"/>
+    </linearGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#csky)"/>
+  <circle cx="1480" cy="230" r="110" fill="#ffffff" opacity="0.55"/>
+  <path d="M0 740 Q240 650 480 735 T960 720 T1440 735 T1920 700 L1920 1080 L0 1080 Z" fill="#ffffff" opacity="0.58"/>
+  <path d="M0 845 Q300 760 620 845 T1260 830 T1920 820 L1920 1080 L0 1080 Z" fill="#f8fafc" opacity="0.82"/>
+  <path d="M0 935 Q420 875 880 940 T1920 910 L1920 1080 L0 1080 Z" fill="#e2e8f0" opacity="0.92"/>
+</svg>

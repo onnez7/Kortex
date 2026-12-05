@@ -1,0 +1,48 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Kortex",
+  "version": "1.0.0",
+  "identifier": "digital.orizn.kortex.desktop",
+  "build": {
+    "beforeDevCommand": "pnpm --filter @kortex/web dev",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "pnpm --filter @kortex/shared build && pnpm --filter @kortex/web build",
+    "frontendDist": "../../web/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Kortex — Repetição Espaçada & FSRS",
+        "width": 1280,
+        "height": 840,
+        "minWidth": 390,
+        "minHeight": 640,
+        "resizable": true,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; base-uri 'self'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data: blob:; img-src 'self' https: data: blob:; media-src 'self' https: data: blob:; connect-src 'self' https://anki.orizn.digital https://kortex.orizn.digital https://academy.orizn.digital http://localhost:* http://127.0.0.1:*; object-src 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["apkg", "colpkg"],
+        "name": "Anki Deck Package",
+        "description": "Baralho Anki (.apkg) para importar no Kortex",
+        "role": "Editor"
+      }
+    ]
+  }
+}

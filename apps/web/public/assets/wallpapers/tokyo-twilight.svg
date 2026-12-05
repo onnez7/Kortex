@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="tsky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#13162b"/>
+      <stop offset="45%" stop-color="#2a2654"/>
+      <stop offset="80%" stop-color="#7c3f68"/>
+      <stop offset="100%" stop-color="#ea8c55"/>
+    </linearGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#tsky)"/>
+  <circle cx="1220" cy="610" r="170" fill="#fdba74" opacity="0.32"/>
+  <g fill="#1c1938">
+    <rect x="80" y="640" width="130" height="440"/>
+    <rect x="230" y="560" width="165" height="520"/>
+    <rect x="430" y="680" width="140" height="400"/>
+    <rect x="610" y="510" width="190" height="570"/>
+    <polygon points="940,360 956,520 924,520"/>
+    <rect x="910" y="520" width="60" height="560"/>
+    <rect x="1030" y="620" width="175" height="460"/>
+    <rect x="1250" y="575" width="150" height="505"/>
+    <rect x="1440" y="660" width="180" height="420"/>
+    <rect x="1660" y="540" width="190" height="540"/>
+  </g>
+  <rect y="890" width="1920" height="190" fill="#100e24"/>
+</svg>

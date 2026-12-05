@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="osky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#060b19"/>
+      <stop offset="55%" stop-color="#0f2342"/>
+      <stop offset="100%" stop-color="#1d4e6e"/>
+    </linearGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#133b5c"/>
+      <stop offset="100%" stop-color="#071324"/>
+    </linearGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#osky)"/>
+  <g fill="#e0f2fe" opacity="0.7">
+    <circle cx="290" cy="150" r="1.6"/><circle cx="540" cy="110" r="2"/><circle cx="880" cy="190" r="1.4"/>
+    <circle cx="1150" cy="95" r="1.8"/><circle cx="1490" cy="175" r="1.5"/><circle cx="1740" cy="130" r="2"/>
+  </g>
+  <circle cx="960" cy="480" r="68" fill="#bae6fd" opacity="0.82"/>
+  <rect y="680" width="1920" height="400" fill="url(#sea)"/>
+  <g fill="#bae6fd" opacity="0.28">
+    <rect x="880" y="695" width="160" height="4" rx="2"/>
+    <rect x="900" y="720" width="120" height="4" rx="2"/>
+    <rect x="918" y="748" width="84" height="3" rx="1.5"/>
+    <rect x="935" y="776" width="50" height="3" rx="1.5"/>
+  </g>
+</svg>
