@@ -55,6 +55,18 @@ export async function createServer(
 
   app.setErrorHandler((err, req, reply) => {
     req.log.error({ err, url: req.url.split('?')[0] }, 'Unhandled server error');
+    const validation = (
+      err as { validation?: Array<{ instancePath?: string; message?: string }> }
+    ).validation;
+    if (Array.isArray(validation) && validation.length > 0) {
+      const details = validation.map((v) =>
+        `${v.instancePath || 'body'} ${v.message || 'inválido'}`.trim()
+      );
+      return reply.code(400).send({
+        error: `Dados inválidos na requisição: ${details.slice(0, 3).join('; ')}`,
+        details,
+      });
+    }
     const statusCode =
       typeof (err as { statusCode?: number }).statusCode === 'number' &&
       (err as { statusCode: number }).statusCode >= 400 &&

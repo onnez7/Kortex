@@ -14,6 +14,7 @@ import {
 } from '@kortex/shared';
 import { sanitizeMediaFilename, type OmusubiDatabase } from '../db.js';
 import { requireAuth } from '../auth.js';
+import { socialNudgeSchema, socialProfileSchema } from '../schemas.js';
 
 export function computeLeagueFromXp(totalXp: number): SocialLeagueTier {
   if (totalXp >= 60_000) return 'diamond';
@@ -696,7 +697,7 @@ export async function registerSocialRoutes(
     return response;
   });
 
-  app.patch('/api/social/profile', async (req, reply) => {
+  app.patch('/api/social/profile', { schema: socialProfileSchema }, async (req, reply) => {
     const user = requireAuth(req, reply);
     if (!user) return;
 
@@ -872,7 +873,7 @@ export async function registerSocialRoutes(
     return { ok: true };
   });
 
-  app.post('/api/social/nudge/:targetUserId', async (req, reply) => {
+  app.post('/api/social/nudge/:targetUserId', { schema: socialNudgeSchema }, async (req, reply) => {
     const user = requireAuth(req, reply);
     if (!user) return;
     const { targetUserId } = req.params as { targetUserId: string };

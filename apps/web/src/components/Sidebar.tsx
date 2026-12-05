@@ -395,6 +395,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return sortDeckTreeNodes(filtered, sortOrder);
   }, [deckTree, deckQuery, sortOrder]);
 
+  const draggedDeck = useMemo(
+    () => (draggingDeckId ? decks.find((d) => d.id === draggingDeckId) || null : null),
+    [draggingDeckId, decks]
+  );
+
   if (settings.uiMode === 'shima' || settings.sidebarStyle?.position === 'hidden') {
     return null;
   }
@@ -699,11 +704,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     });
   };
 
-  const draggedDeck = useMemo(
-    () => (draggingDeckId ? decks.find((d) => d.id === draggingDeckId) || null : null),
-    [draggingDeckId, decks]
-  );
-
   const renderDeckNodes = (nodes: DeckTreeNode[]): React.ReactNode =>
     nodes.map((node) => {
       const hasChildren = node.children.length > 0;
@@ -943,7 +943,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     setDeckMenu({ node, x: rect.right - 220, y: rect.bottom + 4 });
                   }
                 }}
-                className="hidden group-hover:inline-flex opacity-70 hover:opacity-100 p-0.5 rounded transition-opacity cursor-pointer"
+                aria-label={`Opções do baralho ${node.deck.name}`}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                className="inline-flex opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto p-0.5 rounded transition-opacity cursor-pointer"
                 title="Opções do baralho"
               >
                 <MoreHorizontal className="w-3.5 h-3.5" />

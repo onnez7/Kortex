@@ -82,6 +82,9 @@ export const PrepSettingsPage: React.FC<{
           </div>
           <button
             type="button"
+            role="switch"
+            aria-checked={prepEnabled}
+            aria-label="Mostrar Central de Estudos"
             onClick={() => patchSt({ prepEnabled: !prepEnabled })}
             className={`osw-sq-switch shrink-0 ${prepEnabled ? 'is-on' : ''}`}
           />
@@ -109,6 +112,9 @@ export const PrepSettingsPage: React.FC<{
           </div>
           <button
             type="button"
+            role="switch"
+            aria-checked={countSuspended}
+            aria-label="Contar cartões suspensos"
             onClick={() => patchSt({ prepCountSuspended: !countSuspended })}
             className={`osw-sq-switch shrink-0 ${countSuspended ? 'is-on' : ''}`}
           />
@@ -180,6 +186,9 @@ export const PrepSettingsPage: React.FC<{
                 </span>
                 <button
                   type="button"
+                  role="switch"
+                  aria-checked={syncWithWidgets}
+                  aria-label="Sincronizar aparência com widgets"
                   onClick={() => patchSt({ prepSyncWithWidgets: !syncWithWidgets })}
                   className={`osw-sq-switch ${syncWithWidgets ? 'is-on' : ''}`}
                 />

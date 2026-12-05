@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { OmusubiDatabase } from '../db.js';
 import { requireAuth } from '../auth.js';
+import { shareCreateSchema, shareImportSchema, sharePatchSchema } from '../schemas.js';
 
 export async function registerShareRoutes(
   app: FastifyInstance,
@@ -36,7 +37,7 @@ export async function registerShareRoutes(
       defaultParentPrefix?: string;
       includeSubdecks?: boolean;
     };
-  }>('/api/shares', async (req, reply) => {
+  }>('/api/shares', { schema: shareCreateSchema }, async (req, reply) => {
     const user = requireAuth(req, reply);
     if (!user) return;
     const body = req.body || {};
@@ -112,7 +113,7 @@ export async function registerShareRoutes(
       includeSubdecks?: boolean;
       isPublic?: boolean;
     };
-  }>('/api/shares/:code', async (req, reply) => {
+  }>('/api/shares/:code', { schema: sharePatchSchema }, async (req, reply) => {
     const user = requireAuth(req, reply);
     if (!user) return;
     const updated = db.updateDeckShare(user.sub, req.params.code, req.body || {});
@@ -137,7 +138,7 @@ export async function registerShareRoutes(
   app.post<{
     Params: { code: string };
     Body: { targetParentPrefix?: string };
-  }>('/api/shares/:code/import', async (req, reply) => {
+  }>('/api/shares/:code/import', { schema: shareImportSchema }, async (req, reply) => {
     const user = requireAuth(req, reply);
     if (!user) return;
     const code = (req.params.code || '').trim();

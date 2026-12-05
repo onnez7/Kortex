@@ -385,11 +385,11 @@ const ShadowCardCanvas: React.FC<{
           ev.stopPropagation();
           const rawSrc = btn.getAttribute('data-audio-src') || '';
           if (rawSrc) {
-            shadow
-              .querySelectorAll<HTMLButtonElement>(
-                '.kortex-audio-btn.is-playing, .omusubi-audio-btn.is-playing'
-              )
-              .forEach((b) => b.classList.remove('is-playing'));
+            for (const b of shadow.querySelectorAll<HTMLButtonElement>(
+              '.kortex-audio-btn.is-playing, .omusubi-audio-btn.is-playing'
+            )) {
+              b.classList.remove('is-playing');
+            }
             btn.classList.add('is-playing');
             onPlayRef.current(
               resolveMediaUrl(rawSrc),
@@ -971,7 +971,7 @@ export const ReviewerScreen: React.FC<ReviewerScreenProps> = ({
         if (ev.data.size > 0) parts.push(ev.data);
       };
       rec.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop());
+        for (const t of stream.getTracks()) t.stop();
         const blob = new Blob(parts, { type: 'audio/webm' });
         const url = URL.createObjectURL(blob);
         if (voiceBlobUrlRef.current) {

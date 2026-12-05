@@ -714,7 +714,8 @@ export const MobileReviewer: React.FC<MobileReviewerProps> = ({
         </button>
 
         {/* Animated Waveform */}
-        <div
+        <button
+          type="button"
           className="flex-1 flex items-center justify-center gap-[3px] h-9 px-2 cursor-pointer"
           onClick={() => void playCardAudio(side)}
           aria-label="Tocar áudio"
@@ -733,7 +734,7 @@ export const MobileReviewer: React.FC<MobileReviewerProps> = ({
               }}
             />
           ))}
-        </div>
+        </button>
 
         <button
           type="button"

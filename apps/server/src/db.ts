@@ -9,6 +9,8 @@ import {
   createStockNotetypes,
   extractClozeOrdinals,
   extractImageOcclusionOrdinals,
+  mergeUserSettingsByDomain,
+  normalizeUserSettings,
   renderCardContent,
   stripHtmlForCheck,
   type Card,
@@ -26,63 +28,27 @@ import {
   type SharedDeckImportResult,
 } from '@kortex/shared';
 import { hashPassword } from './auth.js';
+import {
+  ensureDataPaths,
+  mapCardRow,
+  mapDeckRow,
+  mapHashiNoteRow,
+  mapNotetypeRow,
+  mapNoteRow,
+  mapRevlogRow,
+  PRAGMA_SETUP_SQL,
+  sanitizeMediaFilename,
+  writeFileAtomic,
+  type DataPaths,
+} from './db/dbHelpers.js';
+import { initDatabaseSchemaAndMigrations } from './db/dbSchema.js';
 
-export interface DataPaths {
-  rootDir: string;
-  dbPath: string;
-  mediaDir: string;
-  chunksDir: string;
-  backupsDir: string;
-  downloadsDir: string;
-}
-
-export function sanitizeMediaFilename(raw: string): string {
-  const base = path.basename(String(raw || '')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim();
-  if (!base || base === '.' || base === '..') return '';
-  return base;
-}
-
-export function writeFileAtomic(targetPath: string, data: Buffer | Uint8Array): void {
-  const dir = path.dirname(targetPath);
-  const tmpPath = path.join(dir, `.tmp-${process.pid}-${crypto.randomUUID().slice(0, 8)}`);
-  fs.writeFileSync(tmpPath, data);
-  try {
-    fs.renameSync(tmpPath, targetPath);
-  } catch (err) {
-    try {
-      fs.unlinkSync(tmpPath);
-    } catch {
-      // Ignore cleanup error
-    }
-    throw err;
-  }
-}
-
-export function ensureDataPaths(customRoot?: string): DataPaths {
-  const rootDir = path.resolve(
-    customRoot || process.env.KORTEX_DATA_DIR || process.env.OMUSUBI_DATA_DIR || './data'
-  );
-  const mediaDir = path.join(rootDir, 'media');
-  const chunksDir = path.join(rootDir, 'chunks');
-  const backupsDir = path.join(rootDir, 'backups');
-  const downloadsDir = path.join(rootDir, 'downloads');
-  for (const dir of [rootDir, mediaDir, chunksDir, backupsDir, downloadsDir]) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-  const kortexDbPath = path.join(rootDir, 'kortex.sqlite');
-  const legacyDbPath = path.join(rootDir, 'omusubi.sqlite');
-  const dbPath =
-    !fs.existsSync(kortexDbPath) && fs.existsSync(legacyDbPath) ? legacyDbPath : kortexDbPath;
-
-  return {
-    rootDir,
-    dbPath,
-    mediaDir,
-    chunksDir,
-    backupsDir,
-    downloadsDir,
-  };
-}
+export {
+  ensureDataPaths,
+  sanitizeMediaFilename,
+  writeFileAtomic,
+  type DataPaths,
+} from './db/dbHelpers.js';
 
 export class OmusubiDatabase {
   public readonly db: DatabaseSync;
@@ -96,289 +62,15 @@ export class OmusubiDatabase {
     this.paths = ensureDataPaths(customRoot);
     this.db = new DatabaseSync(this.paths.dbPath);
     if (options?.skipInit) {
-      this.db.exec(`
-        PRAGMA journal_mode = WAL;
-        PRAGMA synchronous = NORMAL;
-        PRAGMA foreign_keys = ON;
-        PRAGMA busy_timeout = 5000;
-        PRAGMA temp_store = MEMORY;
-        PRAGMA cache_size = -32000;
-      `);
+      this.db.exec(PRAGMA_SETUP_SQL);
     } else {
       this.initSchema();
       this.bootstrapDefaultAdmin();
     }
   }
 
-  private ensureColumn(table: string, column: string, definition: string): void {
-    const cols = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
-    if (!cols.some((c) => c.name === column)) {
-      this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-    }
-  }
-
   private initSchema(): void {
-    this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA synchronous = NORMAL;
-      PRAGMA foreign_keys = ON;
-      PRAGMA busy_timeout = 5000;
-      PRAGMA temp_store = MEMORY;
-      PRAGMA cache_size = -32000;
-
-      CREATE TABLE IF NOT EXISTS users (
-        id TEXT PRIMARY KEY,
-        username TEXT NOT NULL UNIQUE,
-        password_hash TEXT NOT NULL,
-        usn_counter INTEGER NOT NULL DEFAULT 0,
-        created_at INTEGER NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS decks (
-        id TEXT NOT NULL,
-        user_id TEXT NOT NULL,
-        name TEXT NOT NULL,
-        description TEXT NOT NULL DEFAULT '',
-        icon TEXT NOT NULL DEFAULT '',
-        accent_color TEXT NOT NULL DEFAULT '',
-        favorite INTEGER NOT NULL DEFAULT 0,
-        new_limit INTEGER NOT NULL DEFAULT 25,
-        review_limit INTEGER NOT NULL DEFAULT 200,
-        preset_id TEXT NOT NULL DEFAULT 'preset-default',
-        today_new_override_json TEXT,
-        today_rev_override_json TEXT,
-        is_filtered INTEGER NOT NULL DEFAULT 0,
-        filtered_config_json TEXT,
-        deleted INTEGER NOT NULL DEFAULT 0,
-        updated_at INTEGER NOT NULL,
-        usn INTEGER NOT NULL,
-        PRIMARY KEY (user_id, id)
-      );
-
-      CREATE TABLE IF NOT EXISTS deck_configs (
-        id TEXT NOT NULL,
-        user_id TEXT NOT NULL,
-        config_json TEXT NOT NULL,
-        deleted INTEGER NOT NULL DEFAULT 0,
-        updated_at INTEGER NOT NULL,
-        usn INTEGER NOT NULL,
-        PRIMARY KEY (user_id, id)
-      );
-
-      CREATE TABLE IF NOT EXISTS notetypes (
-        id TEXT NOT NULL,
-        user_id TEXT NOT NULL,
-        name TEXT NOT NULL,
-        kind TEXT NOT NULL DEFAULT 'normal',
-        css TEXT NOT NULL DEFAULT '',
-        fields_json TEXT NOT NULL,
-        templates_json TEXT NOT NULL,
-        deleted INTEGER NOT NULL DEFAULT 0,
-        updated_at INTEGER NOT NULL,
-        usn INTEGER NOT NULL,
-        PRIMARY KEY (user_id, id)
-      );
-
-      CREATE TABLE IF NOT EXISTS notes (
-        id TEXT NOT NULL,
-        user_id TEXT NOT NULL,
-        guid TEXT NOT NULL,
-        notetype_id TEXT NOT NULL,
-        fields_json TEXT NOT NULL,
-        tags_json TEXT NOT NULL DEFAULT '[]',
-        deleted INTEGER NOT NULL DEFAULT 0,
-        updated_at INTEGER NOT NULL,
-        usn INTEGER NOT NULL,
-        PRIMARY KEY (user_id, id)
-      );
-      CREATE INDEX IF NOT EXISTS idx_notes_guid ON notes (user_id, guid);
-      CREATE INDEX IF NOT EXISTS idx_notes_usn ON notes (user_id, usn);
-
-      CREATE TABLE IF NOT EXISTS cards (
-        id TEXT NOT NULL,
-        user_id TEXT NOT NULL,
-        note_id TEXT NOT NULL,
-        deck_id TEXT NOT NULL,
-        ord INTEGER NOT NULL DEFAULT 0,
-        state INTEGER NOT NULL DEFAULT 0,
-        due INTEGER NOT NULL,
-        stability REAL NOT NULL DEFAULT 0,
-        difficulty REAL NOT NULL DEFAULT 0,
-        elapsed_days INTEGER NOT NULL DEFAULT 0,
-        scheduled_days INTEGER NOT NULL DEFAULT 0,
-        reps INTEGER NOT NULL DEFAULT 0,
-        lapses INTEGER NOT NULL DEFAULT 0,
-        step_index INTEGER NOT NULL DEFAULT 0,
-        last_review INTEGER,
-        flags INTEGER NOT NULL DEFAULT 0,
-        suspended INTEGER NOT NULL DEFAULT 0,
-        buried INTEGER NOT NULL DEFAULT 0,
-        original_deck_id TEXT,
-        original_due INTEGER,
-        custom_position INTEGER,
-        deleted INTEGER NOT NULL DEFAULT 0,
-        updated_at INTEGER NOT NULL,
-        usn INTEGER NOT NULL,
-        PRIMARY KEY (user_id, id)
-      );
-      CREATE INDEX IF NOT EXISTS idx_cards_sched ON cards (user_id, deck_id, state, due);
-      CREATE INDEX IF NOT EXISTS idx_cards_note ON cards (user_id, note_id);
-      CREATE INDEX IF NOT EXISTS idx_cards_usn ON cards (user_id, usn);
-
-      CREATE TABLE IF NOT EXISTS revlog (
-        id TEXT NOT NULL,
-        user_id TEXT NOT NULL,
-        card_id TEXT NOT NULL,
-        deck_id TEXT NOT NULL,
-        rating INTEGER NOT NULL,
-        state_before INTEGER NOT NULL,
-        stability_after REAL NOT NULL,
-        difficulty_after REAL NOT NULL,
-        elapsed_days INTEGER NOT NULL,
-        scheduled_days INTEGER NOT NULL,
-        duration_ms INTEGER NOT NULL,
-        reviewed_at INTEGER NOT NULL,
-        usn INTEGER NOT NULL,
-        PRIMARY KEY (user_id, id)
-      );
-      CREATE INDEX IF NOT EXISTS idx_revlog_time ON revlog (user_id, reviewed_at);
-      CREATE INDEX IF NOT EXISTS idx_revlog_usn ON revlog (user_id, usn);
-
-      CREATE TABLE IF NOT EXISTS hashi_notes (
-        id TEXT NOT NULL,
-        user_id TEXT NOT NULL,
-        title TEXT NOT NULL,
-        content TEXT NOT NULL,
-        deck_id TEXT,
-        card_id TEXT,
-        pinned INTEGER NOT NULL DEFAULT 0,
-        color TEXT NOT NULL DEFAULT '',
-        trashed_at INTEGER,
-        deleted INTEGER NOT NULL DEFAULT 0,
-        updated_at INTEGER NOT NULL,
-        usn INTEGER NOT NULL,
-        PRIMARY KEY (user_id, id)
-      );
-
-      CREATE TABLE IF NOT EXISTS user_settings (
-        user_id TEXT PRIMARY KEY,
-        settings_json TEXT NOT NULL,
-        updated_at INTEGER NOT NULL,
-        usn INTEGER NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS media_files (
-        user_id TEXT NOT NULL,
-        filename TEXT NOT NULL,
-        sha1 TEXT NOT NULL,
-        size INTEGER NOT NULL,
-        mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
-        updated_at INTEGER NOT NULL,
-        PRIMARY KEY (user_id, filename)
-      );
-
-      CREATE TABLE IF NOT EXISTS ankiweb_credentials (
-        user_id TEXT PRIMARY KEY,
-        ankiweb_username TEXT NOT NULL,
-        encrypted_hkey TEXT NOT NULL,
-        endpoint TEXT NOT NULL DEFAULT '',
-        last_sync_at INTEGER NOT NULL DEFAULT 0,
-        last_direction TEXT NOT NULL DEFAULT '',
-        updated_at INTEGER NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS social_profiles (
-        user_id TEXT PRIMARY KEY,
-        handle TEXT NOT NULL,
-        bio TEXT NOT NULL DEFAULT '',
-        is_public INTEGER NOT NULL DEFAULT 0,
-        updated_at INTEGER NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_social_handle ON social_profiles (handle);
-
-      CREATE TABLE IF NOT EXISTS social_follows (
-        follower_id TEXT NOT NULL,
-        following_id TEXT NOT NULL,
-        created_at INTEGER NOT NULL,
-        PRIMARY KEY (follower_id, following_id)
-      );
-
-      CREATE TABLE IF NOT EXISTS social_nudges (
-        id TEXT PRIMARY KEY,
-        from_user_id TEXT NOT NULL,
-        to_user_id TEXT NOT NULL,
-        kind TEXT NOT NULL DEFAULT 'encourage',
-        message TEXT NOT NULL,
-        seen INTEGER NOT NULL DEFAULT 0,
-        created_at INTEGER NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_social_nudges_to ON social_nudges (to_user_id, created_at);
-
-      CREATE TABLE IF NOT EXISTS bug_reports (
-        id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL,
-        username TEXT NOT NULL,
-        category TEXT NOT NULL DEFAULT 'bug',
-        title TEXT NOT NULL,
-        description TEXT NOT NULL,
-        page_url TEXT NOT NULL DEFAULT '',
-        user_agent TEXT NOT NULL DEFAULT '',
-        status TEXT NOT NULL DEFAULT 'open',
-        created_at INTEGER NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_bug_reports_created ON bug_reports (created_at DESC);
-
-      CREATE TABLE IF NOT EXISTS shared_decks (
-        code TEXT PRIMARY KEY,
-        owner_user_id TEXT NOT NULL,
-        deck_id TEXT NOT NULL,
-        deck_name TEXT NOT NULL,
-        title TEXT NOT NULL,
-        description TEXT NOT NULL DEFAULT '',
-        default_parent_prefix TEXT NOT NULL DEFAULT '',
-        include_subdecks INTEGER NOT NULL DEFAULT 1,
-        is_public INTEGER NOT NULL DEFAULT 1,
-        install_count INTEGER NOT NULL DEFAULT 0,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_shared_decks_owner ON shared_decks (owner_user_id, created_at DESC);
-      CREATE INDEX IF NOT EXISTS idx_shared_decks_owner_deck ON shared_decks (owner_user_id, deck_id);
-      CREATE INDEX IF NOT EXISTS idx_decks_user_usn ON decks (user_id, usn);
-      CREATE INDEX IF NOT EXISTS idx_deck_configs_user_usn ON deck_configs (user_id, usn);
-      CREATE INDEX IF NOT EXISTS idx_notetypes_user_usn ON notetypes (user_id, usn);
-      CREATE INDEX IF NOT EXISTS idx_hashi_notes_user_usn ON hashi_notes (user_id, usn);
-      CREATE INDEX IF NOT EXISTS idx_social_follows_following ON social_follows (following_id);
-      CREATE INDEX IF NOT EXISTS idx_social_profiles_public ON social_profiles (is_public);
-    `);
-
-    // Incremental non-destructive migrations for existing Homelab SQLite files:
-    this.ensureColumn('decks', 'preset_id', "TEXT NOT NULL DEFAULT 'preset-default'");
-    this.ensureColumn('decks', 'today_new_override_json', 'TEXT');
-    this.ensureColumn('decks', 'today_rev_override_json', 'TEXT');
-    this.ensureColumn('decks', 'is_filtered', 'INTEGER NOT NULL DEFAULT 0');
-    this.ensureColumn('decks', 'filtered_config_json', 'TEXT');
-
-    this.ensureColumn('cards', 'step_index', 'INTEGER NOT NULL DEFAULT 0');
-    this.ensureColumn('cards', 'original_deck_id', 'TEXT');
-    this.ensureColumn('cards', 'original_due', 'INTEGER');
-    this.ensureColumn('cards', 'custom_position', 'INTEGER');
-    this.ensureColumn('notes', 'created_at', 'INTEGER');
-    this.ensureColumn('cards', 'created_at', 'INTEGER');
-    this.ensureColumn('revlog', 'scheduled_days_before', 'REAL');
-
-    this.ensureColumn('hashi_notes', 'color', "TEXT NOT NULL DEFAULT ''");
-    this.ensureColumn('hashi_notes', 'trashed_at', 'INTEGER');
-    this.ensureColumn('hashi_notes', 'folder', "TEXT NOT NULL DEFAULT 'Geral'");
-    this.ensureColumn('hashi_notes', 'priority', "TEXT NOT NULL DEFAULT 'none'");
-    this.ensureColumn('hashi_notes', 'tags_json', "TEXT NOT NULL DEFAULT '[]'");
-    this.ensureColumn('hashi_notes', 'expires_at', 'INTEGER');
-    this.ensureColumn('hashi_notes', 'sort_index', 'INTEGER NOT NULL DEFAULT 0');
-
-    this.ensureColumn('users', 'email', "TEXT NOT NULL DEFAULT ''");
-    this.ensureColumn('users', 'display_name', "TEXT NOT NULL DEFAULT ''");
-    this.ensureColumn('users', 'learnhouse_id', "TEXT NOT NULL DEFAULT ''");
-    this.ensureColumn('users', 'avatar_url', "TEXT NOT NULL DEFAULT ''");
+    initDatabaseSchemaAndMigrations(this.db);
 
     // Ensure existing users get any newly added stock notetypes & default preset
     const users = this.db.prepare('SELECT id FROM users').all() as Array<{ id: string }>;
@@ -975,58 +667,7 @@ export class OmusubiDatabase {
       return defaults;
     }
     const parsed = JSON.parse(row.settings_json) as Partial<UserSettings>;
-    // Upgrade legacy pixelated PNG wallpaper URLs if still stored on server
-    const fixWp = (url: string | undefined, def: string) => {
-      if (!url) return url ?? def;
-      if (url.includes('/assets/onigiri/wallpapers/mountain-dusk.png'))
-        return '/assets/wallpapers/mountain-dusk.svg';
-      if (url.includes('/assets/onigiri/wallpapers/forest-sanctuary.png'))
-        return '/assets/wallpapers/forest-sanctuary.svg';
-      if (url.includes('/assets/onigiri/wallpapers/nature-valley.png'))
-        return '/assets/wallpapers/sakura-valley.svg';
-      if (url.includes('/assets/onigiri/wallpapers/dreamy-clouds.png'))
-        return '/assets/wallpapers/dreamy-clouds.svg';
-      if (url.includes('/assets/onigiri/wallpapers/tokyo-twilight.png'))
-        return '/assets/wallpapers/tokyo-twilight.svg';
-      return url;
-    };
-
-    return {
-      ...defaults,
-      ...parsed,
-      wallpaperDark: fixWp(parsed.wallpaperDark, defaults.wallpaperDark),
-      wallpaperLight: fixWp(parsed.wallpaperLight, defaults.wallpaperLight),
-      profile: { ...defaults.profile!, ...(parsed.profile || {}) },
-      syncPolicy: { ...defaults.syncPolicy!, ...(parsed.syncPolicy || {}) },
-      immersion: { ...defaults.immersion!, ...(parsed.immersion || {}) },
-      typography: { ...defaults.typography!, ...(parsed.typography || {}) },
-      menuStyle: { ...defaults.menuStyle!, ...(parsed.menuStyle || {}) },
-      sidebarStyle: { ...defaults.sidebarStyle!, ...(parsed.sidebarStyle || {}) },
-      overviewStyle: { ...defaults.overviewStyle!, ...(parsed.overviewStyle || {}) },
-      reviewerStyle: { ...defaults.reviewerStyle!, ...(parsed.reviewerStyle || {}) },
-      studyTools: { ...defaults.studyTools!, ...(parsed.studyTools || {}) },
-      komeSettings: {
-        ...defaults.komeSettings!,
-        ...(parsed.komeSettings || {}),
-        activeCardColors: {
-          ...defaults.komeSettings!.activeCardColors,
-          ...(parsed.komeSettings?.activeCardColors || {}),
-        },
-      },
-      galleryAssets: Array.isArray(parsed.galleryAssets)
-        ? parsed.galleryAssets
-        : defaults.galleryAssets,
-      mobileSettings: { ...defaults.mobileSettings!, ...(parsed.mobileSettings || {}) },
-      desktopSettings: { ...defaults.desktopSettings!, ...(parsed.desktopSettings || {}) },
-      gamification: {
-        ...defaults.gamification,
-        ...(parsed.gamification || {}),
-        companion: {
-          ...defaults.gamification.companion,
-          ...(parsed.gamification?.companion || {}),
-        },
-      },
-    };
+    return normalizeUserSettings(parsed);
   }
 
   public saveSettings(userId: string, settings: UserSettings): UserSettings {
@@ -1123,220 +764,63 @@ export class OmusubiDatabase {
     const rows = this.db
       .prepare('SELECT * FROM decks WHERE user_id = ? AND usn > ?')
       .all(userId, sinceUsn) as Array<Record<string, unknown>>;
-    return rows.map((r) => ({
-      id: String(r.id),
-      name: String(r.name),
-      description: String(r.description || ''),
-      icon: String(r.icon ?? ''),
-      accentColor: String(r.accent_color || ''),
-      favorite: Boolean(r.favorite),
-      newLimitPerDay: Number(r.new_limit ?? 25),
-      reviewLimitPerDay: Number(r.review_limit ?? 200),
-      presetId: String(r.preset_id || 'preset-default'),
-      todayNewLimitOverride: r.today_new_override_json
-        ? JSON.parse(String(r.today_new_override_json))
-        : null,
-      todayReviewLimitOverride: r.today_rev_override_json
-        ? JSON.parse(String(r.today_rev_override_json))
-        : null,
-      isFiltered: Boolean(r.is_filtered),
-      filteredConfig: r.filtered_config_json
-        ? JSON.parse(String(r.filtered_config_json))
-        : null,
-      deleted: Boolean(r.deleted),
-      updatedAt: Number(r.updated_at),
-      usn: Number(r.usn),
-    }));
-  }
-
-  private mapNotetypeRow(r: Record<string, unknown>): Notetype {
-    return {
-      id: String(r.id),
-      name: String(r.name),
-      kind: (
-        r.kind === 'cloze'
-          ? 'cloze'
-          : r.kind === 'image_occlusion'
-          ? 'image_occlusion'
-          : 'normal'
-      ) as Notetype['kind'],
-      css: String(r.css || ''),
-      fields: JSON.parse(String(r.fields_json || '[]')),
-      templates: JSON.parse(String(r.templates_json || '[]')),
-      deleted: Boolean(r.deleted),
-      updatedAt: Number(r.updated_at),
-      usn: Number(r.usn),
-    };
-  }
-
-  private mapNoteRow(r: Record<string, unknown>): Note {
-    return {
-      id: String(r.id),
-      guid: String(r.guid),
-      notetypeId: String(r.notetype_id),
-      fields: JSON.parse(String(r.fields_json || '[]')),
-      tags: JSON.parse(String(r.tags_json || '[]')),
-      deleted: Boolean(r.deleted),
-      createdAt:
-        r.created_at !== null && r.created_at !== undefined
-          ? Number(r.created_at)
-          : Number(r.updated_at),
-      updatedAt: Number(r.updated_at),
-      usn: Number(r.usn),
-    };
-  }
-
-  private mapCardRow(r: Record<string, unknown>): Card {
-    return {
-      id: String(r.id),
-      noteId: String(r.note_id),
-      deckId: String(r.deck_id),
-      ord: Number(r.ord),
-      state: Number(r.state) as Card['state'],
-      due: Number(r.due),
-      stability: Number(r.stability),
-      difficulty: Number(r.difficulty),
-      elapsedDays: Number(r.elapsed_days),
-      scheduledDays: Number(r.scheduled_days),
-      reps: Number(r.reps),
-      lapses: Number(r.lapses),
-      stepIndex: Number(r.step_index ?? 0),
-      lastReview: r.last_review !== null ? Number(r.last_review) : null,
-      flags: Number(r.flags) as Card['flags'],
-      suspended: Boolean(r.suspended),
-      buried: Boolean(r.buried),
-      originalDeckId: r.original_deck_id ? String(r.original_deck_id) : null,
-      originalDue:
-        r.original_due !== null && r.original_due !== undefined
-          ? Number(r.original_due)
-          : null,
-      customPosition:
-        r.custom_position !== null && r.custom_position !== undefined
-          ? Number(r.custom_position)
-          : undefined,
-      deleted: Boolean(r.deleted),
-      createdAt:
-        r.created_at !== null && r.created_at !== undefined
-          ? Number(r.created_at)
-          : Number(r.updated_at),
-      updatedAt: Number(r.updated_at),
-      usn: Number(r.usn),
-    };
+    return rows.map((r) => mapDeckRow(r));
   }
 
   public getNotetypes(userId: string, sinceUsn = 0): Notetype[] {
     const rows = this.db
       .prepare('SELECT * FROM notetypes WHERE user_id = ? AND usn > ?')
       .all(userId, sinceUsn) as Array<Record<string, unknown>>;
-    return rows.map((r) => this.mapNotetypeRow(r));
+    return rows.map((r) => mapNotetypeRow(r));
   }
 
   public getDeckById(userId: string, deckId: string): Deck | undefined {
     const r = this.db
       .prepare('SELECT * FROM decks WHERE user_id = ? AND id = ?')
       .get(userId, deckId) as Record<string, unknown> | undefined;
-    if (!r) return undefined;
-    return {
-      id: String(r.id),
-      name: String(r.name),
-      description: String(r.description || ''),
-      icon: String(r.icon || ''),
-      accentColor: String(r.accent_color || ''),
-      favorite: Boolean(r.favorite),
-      newLimitPerDay: Number(r.new_limit),
-      reviewLimitPerDay: Number(r.review_limit),
-      presetId: r.preset_id ? String(r.preset_id) : 'preset-default',
-      todayNewLimitOverride: r.today_new_override_json
-        ? JSON.parse(String(r.today_new_override_json))
-        : null,
-      todayReviewLimitOverride: r.today_rev_override_json
-        ? JSON.parse(String(r.today_rev_override_json))
-        : null,
-      isFiltered: Boolean(r.is_filtered),
-      filteredConfig: r.filtered_config_json
-        ? JSON.parse(String(r.filtered_config_json))
-        : null,
-      deleted: Boolean(r.deleted),
-      updatedAt: Number(r.updated_at),
-      usn: Number(r.usn),
-    };
+    return r ? mapDeckRow(r) : undefined;
   }
 
   public getNoteById(userId: string, noteId: string): Note | undefined {
     const r = this.db
       .prepare('SELECT * FROM notes WHERE user_id = ? AND id = ?')
       .get(userId, noteId) as Record<string, unknown> | undefined;
-    return r ? this.mapNoteRow(r) : undefined;
+    return r ? mapNoteRow(r) : undefined;
   }
 
   public getCardById(userId: string, cardId: string): Card | undefined {
     const r = this.db
       .prepare('SELECT * FROM cards WHERE user_id = ? AND id = ?')
       .get(userId, cardId) as Record<string, unknown> | undefined;
-    return r ? this.mapCardRow(r) : undefined;
+    return r ? mapCardRow(r) : undefined;
   }
 
   public getNotes(userId: string, sinceUsn = 0): Note[] {
     const rows = this.db
       .prepare('SELECT * FROM notes WHERE user_id = ? AND usn > ?')
       .all(userId, sinceUsn) as Array<Record<string, unknown>>;
-    return rows.map((r) => this.mapNoteRow(r));
+    return rows.map((r) => mapNoteRow(r));
   }
 
   public getCards(userId: string, sinceUsn = 0): Card[] {
     const rows = this.db
       .prepare('SELECT * FROM cards WHERE user_id = ? AND usn > ?')
       .all(userId, sinceUsn) as Array<Record<string, unknown>>;
-    return rows.map((r) => this.mapCardRow(r));
+    return rows.map((r) => mapCardRow(r));
   }
 
   public getRevlogs(userId: string, sinceUsn = 0): ReviewLogEntry[] {
     const rows = this.db
       .prepare('SELECT * FROM revlog WHERE user_id = ? AND usn > ? ORDER BY reviewed_at ASC')
       .all(userId, sinceUsn) as Array<Record<string, unknown>>;
-    return rows.map((r) => ({
-      id: String(r.id),
-      cardId: String(r.card_id),
-      deckId: String(r.deck_id),
-      rating: Number(r.rating) as ReviewLogEntry['rating'],
-      stateBefore: Number(r.state_before) as ReviewLogEntry['stateBefore'],
-      stabilityAfter: Number(r.stability_after),
-      difficultyAfter: Number(r.difficulty_after),
-      elapsedDays: Number(r.elapsed_days),
-      scheduledDaysBefore:
-        r.scheduled_days_before !== null && r.scheduled_days_before !== undefined
-          ? Number(r.scheduled_days_before)
-          : undefined,
-      scheduledDays: Number(r.scheduled_days),
-      durationMs: Number(r.duration_ms),
-      reviewedAt: Number(r.reviewed_at),
-      usn: Number(r.usn),
-    }));
+    return rows.map((r) => mapRevlogRow(r));
   }
 
   public getHashiNotes(userId: string, sinceUsn = 0): HashiNote[] {
     const rows = this.db
       .prepare('SELECT * FROM hashi_notes WHERE user_id = ? AND usn > ? ORDER BY updated_at DESC')
       .all(userId, sinceUsn) as Array<Record<string, unknown>>;
-    return rows.map((r) => ({
-      id: String(r.id),
-      title: String(r.title),
-      content: String(r.content),
-      deckId: r.deck_id ? String(r.deck_id) : null,
-      cardId: r.card_id ? String(r.card_id) : null,
-      pinned: Boolean(r.pinned),
-      color: String(r.color || ''),
-      folder: r.folder ? String(r.folder) : 'Geral',
-      priority: (r.priority ? String(r.priority) : 'none') as HashiNote['priority'],
-      tags: r.tags_json ? JSON.parse(String(r.tags_json)) : [],
-      expiresAt:
-        r.expires_at !== null && r.expires_at !== undefined ? Number(r.expires_at) : null,
-      sortIndex: r.sort_index !== null && r.sort_index !== undefined ? Number(r.sort_index) : 0,
-      trashedAt: r.trashed_at !== null && r.trashed_at !== undefined ? Number(r.trashed_at) : null,
-      deleted: Boolean(r.deleted),
-      updatedAt: Number(r.updated_at),
-      usn: Number(r.usn),
-    }));
+    return rows.map((r) => mapHashiNoteRow(r));
   }
 
   public getChangesSince(userId: string, sinceUsn: number): SyncChangeset {
@@ -1439,12 +923,9 @@ export class OmusubiDatabase {
         }
       }
       if (changes.settings) {
-        const existing = this.db
-          .prepare('SELECT updated_at FROM user_settings WHERE user_id = ?')
-          .get(userId) as { updated_at: number } | undefined;
-        if (!existing || changes.settings.updatedAt >= existing.updated_at) {
-          this.saveSettings(userId, changes.settings);
-        }
+        const existing = this.getSettings(userId);
+        const merged = mergeUserSettingsByDomain(existing, changes.settings);
+        this.saveSettings(userId, merged);
       }
     });
   }
@@ -1780,7 +1261,7 @@ export class OmusubiDatabase {
 
     // Fetch ONLY the cards belonging to this subtree using idx_cards_sched
     const allCards = this.queryRowsByIdsChunked('cards', 'deck_id', ownerUserId, matchedDeckIds).map(
-      (r) => this.mapCardRow(r)
+      (r) => mapCardRow(r)
     );
     if (allCards.length === 0) {
       return {
@@ -1795,7 +1276,7 @@ export class OmusubiDatabase {
 
     const noteIdList = Array.from(new Set(allCards.map((c) => c.noteId)));
     const matchedNotes = this.queryRowsByIdsChunked('notes', 'id', ownerUserId, noteIdList).map(
-      (r) => this.mapNoteRow(r)
+      (r) => mapNoteRow(r)
     );
     const validNoteIds = new Set(matchedNotes.map((n) => n.id));
     const matchedCards = allCards.filter((c) => validNoteIds.has(c.noteId));
@@ -1806,7 +1287,7 @@ export class OmusubiDatabase {
       'id',
       ownerUserId,
       notetypeIdList
-    ).map((r) => this.mapNotetypeRow(r));
+    ).map((r) => mapNotetypeRow(r));
     const mediaFiles = this.extractMediaFilenamesFromNotes(matchedNotes);
 
     return {

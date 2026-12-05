@@ -1,5 +1,4 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pencil, X } from 'lucide-react';
 import {
   buildAnkiStudyQueue,
   createDefaultDeckConfig,
@@ -40,6 +39,11 @@ import { DeckIconPickerModal } from './components/DeckIconPickerModal.js';
 import { ShareDeckModal } from './components/ShareDeckModal.js';
 import { SharedDeckImportModal } from './components/SharedDeckImportModal.js';
 import { AuthModal } from './components/AuthModal.js';
+import {
+  CreateDeckModal,
+  DeleteDeckConfirmModal,
+  RenameDeckModal,
+} from './components/DeckModals.js';
 import { WebAuthGate } from './components/WebAuthGate.js';
 
 // Code-split heavy secondary views so initial mobile JS load stays fast
@@ -1259,213 +1263,65 @@ export const App: React.FC = () => {
         isMobileViewport={isMobileViewport}
       />
 
-      {/* Create Deck / Subdeck Dialog */}
-      {deckDialogParent !== null && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-          <div className="oni-modal-card w-full max-w-sm p-5 space-y-4">
-            <h3 className="font-bold text-base">
-              {deckDialogParent ? `Novo Sub-baralho em "${deckDialogParent}"` : 'Novo Baralho'}
-            </h3>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={newDeckIcon}
-                onChange={(e) => setNewDeckIcon(e.target.value)}
-                placeholder="Sem"
-                title="Emoji opcional do baralho"
-                className="oni-input w-16 text-center text-sm py-2"
-                maxLength={8}
-              />
-              <input
-                type="text"
-                value={newDeckName}
-                onChange={(e) => setNewDeckName(e.target.value)}
-                placeholder="Nome (use :: para sub-baralho)"
-                autoFocus
-                className="oni-input flex-1 px-3 py-2 text-sm"
-              />
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setNewDeckIcon('')}
-                className={`px-2 py-1 rounded-lg text-[11px] border cursor-pointer ${
-                  newDeckIcon === '' ? 'ring-1 ring-[var(--accent-color)]' : ''
-                }`}
-                style={{ borderColor: 'var(--border)' }}
-              >
-                Sem ícone
-              </button>
-              {['📘', '🇬🇧', '🇯🇵', '🧬', '💻', '📐', '🎯'].map((em) => (
-                <button
-                  key={em}
-                  type="button"
-                  onClick={() => setNewDeckIcon(em)}
-                  className={`w-7 h-7 rounded-lg text-sm border flex items-center justify-center cursor-pointer ${
-                    newDeckIcon === em ? 'ring-2 ring-[var(--accent-color)]' : ''
-                  }`}
-                  style={{ borderColor: 'var(--border)' }}
-                >
-                  {em}
-                </button>
-              ))}
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setDeckDialogParent(null)}
-                className="px-3.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer"
-                style={{ borderColor: 'var(--border)' }}
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  if (!newDeckName.trim()) return;
-                  const fullName = deckDialogParent
-                    ? `${deckDialogParent}::${newDeckName.trim()}`
-                    : newDeckName.trim();
-                  await upsertLocalDeck({ name: fullName, icon: newDeckIcon.trim() });
-                  setDeckDialogParent(null);
-                  await refreshFromLocal();
-                }}
-                className="onigiri-btn-primary px-4 py-1.5 rounded-xl text-xs cursor-pointer"
-              >
-                Criar
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <CreateDeckModal
+        parentDeckName={deckDialogParent}
+        newDeckName={newDeckName}
+        newDeckIcon={newDeckIcon}
+        onChangeName={setNewDeckName}
+        onChangeIcon={setNewDeckIcon}
+        onClose={() => setDeckDialogParent(null)}
+        onSubmit={async () => {
+          if (!newDeckName.trim()) return;
+          const fullName = deckDialogParent
+            ? `${deckDialogParent}::${newDeckName.trim()}`
+            : newDeckName.trim();
+          await upsertLocalDeck({ name: fullName, icon: newDeckIcon.trim() });
+          setDeckDialogParent(null);
+          await refreshFromLocal();
+        }}
+      />
 
-      {/* Rename Deck Modal */}
-      {renameDeckTarget !== null && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-          onClick={() => {
-            if (!renamingDeck) setRenameDeckTarget(null);
-          }}
-        >
-          <div
-            className="oni-modal-card w-full max-w-md overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div
-              className="px-5 py-4 border-b flex items-center justify-between gap-3"
-              style={{ borderColor: 'var(--border)' }}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div
-                  className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                  style={{ background: 'var(--accent)', color: '#fff' }}
-                >
-                  <Pencil className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="font-bold text-base truncate">Renomear Baralho</h3>
-                  <p className="text-xs truncate" style={{ color: 'var(--text-secondary)' }}>
-                    {renameDeckTarget.name}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={renamingDeck}
-                onClick={() => setRenameDeckTarget(null)}
-                className="p-1.5 rounded-lg hover:bg-[var(--highlight-bg)] cursor-pointer disabled:opacity-50"
-                aria-label="Fechar"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const clean = renameDeckInput.trim().replace(/^:+|:+$/g, '');
-                if (!clean) {
-                  setRenameDeckError('Digite um nome válido para o baralho.');
-                  return;
-                }
-                if (clean.startsWith(`${renameDeckTarget.name}::`)) {
-                  setRenameDeckError('Não é possível mover um baralho para dentro dele mesmo.');
-                  return;
-                }
-                if (clean === renameDeckTarget.name) {
-                  setRenameDeckTarget(null);
-                  return;
-                }
-                setRenamingDeck(true);
-                setRenameDeckError(null);
-                try {
-                  await renameDeckCascadeLocal(renameDeckTarget.id, clean);
-                  setRenameDeckTarget(null);
-                  await refreshFromLocal();
-                  if (getAuthToken()) void handleSync(false);
-                } catch (err) {
-                  setRenameDeckError(
-                    err instanceof Error ? err.message : 'Erro ao renomear o baralho.'
-                  );
-                } finally {
-                  setRenamingDeck(false);
-                }
-              }}
-              className="p-5 space-y-4"
-            >
-              <div>
-                <label className="block text-[11px] font-semibold uppercase tracking-wider mb-1.5 opacity-70">
-                  Novo caminho / nome do baralho
-                </label>
-                <input
-                  type="text"
-                  autoFocus
-                  value={renameDeckInput}
-                  onChange={(e) => {
-                    setRenameDeckInput(e.target.value);
-                    if (renameDeckError) setRenameDeckError(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape' && !renamingDeck) {
-                      setRenameDeckTarget(null);
-                    }
-                  }}
-                  placeholder="Ex: Curso::Módulo 01::Aula 01"
-                  className="oni-input w-full px-3 py-2.5 text-sm"
-                />
-                <p className="text-[11px] mt-1.5 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                  Use <code>::</code> para organizar em sub-baralhos. Todos os sub-baralhos filhos são atualizados juntos.
-                </p>
-              </div>
-
-              {renameDeckError && (
-                <div className="px-3.5 py-2.5 rounded-xl text-xs bg-red-500/10 text-red-400 border border-red-500/20">
-                  {renameDeckError}
-                </div>
-              )}
-
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  disabled={renamingDeck}
-                  onClick={() => setRenameDeckTarget(null)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold border hover:bg-[var(--highlight-bg)] cursor-pointer disabled:opacity-50"
-                  style={{ borderColor: 'var(--border)' }}
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={renamingDeck || !renameDeckInput.trim()}
-                  className="onigiri-btn-primary px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
-                >
-                  {renamingDeck ? 'Salvando...' : 'Salvar Nome'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <RenameDeckModal
+        target={renameDeckTarget}
+        value={renameDeckInput}
+        error={renameDeckError}
+        busy={renamingDeck}
+        onChangeValue={(next) => {
+          setRenameDeckInput(next);
+          if (renameDeckError) setRenameDeckError(null);
+        }}
+        onClose={() => setRenameDeckTarget(null)}
+        onSubmit={async () => {
+          if (!renameDeckTarget) return;
+          const clean = renameDeckInput.trim().replace(/^:+|:+$/g, '');
+          if (!clean) {
+            setRenameDeckError('Digite um nome válido para o baralho.');
+            return;
+          }
+          if (clean.startsWith(`${renameDeckTarget.name}::`)) {
+            setRenameDeckError('Não é possível mover um baralho para dentro dele mesmo.');
+            return;
+          }
+          if (clean === renameDeckTarget.name) {
+            setRenameDeckTarget(null);
+            return;
+          }
+          setRenamingDeck(true);
+          setRenameDeckError(null);
+          try {
+            await renameDeckCascadeLocal(renameDeckTarget.id, clean);
+            setRenameDeckTarget(null);
+            await refreshFromLocal();
+            if (getAuthToken()) void handleSync(false);
+          } catch (err) {
+            setRenameDeckError(
+              err instanceof Error ? err.message : 'Erro ao renomear o baralho.'
+            );
+          } finally {
+            setRenamingDeck(false);
+          }
+        }}
+      />
 
       <CardEditorModal
         isOpen={editorOpen}
@@ -1674,57 +1530,17 @@ export const App: React.FC = () => {
         onClose={() => setShareDeckTarget(null)}
       />
 
-      {pendingDeleteDeck && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-          onClick={() => setPendingDeleteDeck(null)}
-        >
-          <div
-            className="oni-modal-card w-full max-w-md p-5 sm:p-6 space-y-4 text-xs"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-base font-bold text-rose-400">Excluir baralho?</h3>
-              <button
-                type="button"
-                onClick={() => setPendingDeleteDeck(null)}
-                className="p-1.5 rounded-xl hover:bg-[var(--highlight-bg)] cursor-pointer"
-                aria-label="Fechar"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="opacity-85 leading-relaxed">
-              Tem certeza que deseja excluir o baralho <b>{pendingDeleteDeck.name}</b> e todos os
-              seus subbaralhos e cartões? Esta ação será sincronizada com o servidor.
-            </p>
-            <div className="flex justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setPendingDeleteDeck(null)}
-                className="px-4 py-2 rounded-xl border cursor-pointer"
-                style={{ borderColor: 'var(--border)' }}
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  const target = pendingDeleteDeck;
-                  setPendingDeleteDeck(null);
-                  if (selectedDeckId === target.id) setSelectedDeckId(null);
-                  await deleteLocalDeck(target.id);
-                  await refreshFromLocal();
-                  if (getAuthToken()) void handleSync(false);
-                }}
-                className="px-4 py-2 rounded-xl bg-rose-500 text-white font-semibold hover:bg-rose-600 cursor-pointer"
-              >
-                Excluir baralho
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <DeleteDeckConfirmModal
+        deck={pendingDeleteDeck}
+        onClose={() => setPendingDeleteDeck(null)}
+        onConfirmDelete={async (target) => {
+          setPendingDeleteDeck(null);
+          if (selectedDeckId === target.id) setSelectedDeckId(null);
+          await deleteLocalDeck(target.id);
+          await refreshFromLocal();
+          if (getAuthToken()) void handleSync(false);
+        }}
+      />
 
       <SharedDeckImportModal
         open={Boolean(incomingShareCode)}

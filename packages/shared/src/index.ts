@@ -7,3 +7,4 @@ export * from './searchParser.js';
 export * from './statsEngine.js';
 export * from './templateRenderer.js';
 export * from './deckTree.js';
+export * from './settingsMerge.js';

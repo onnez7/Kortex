@@ -26,11 +26,9 @@ import {
   type GalleryAssetFolderId,
   type GalleryAssetItem,
   type ThemeDefinition,
-  type ThemeTokens,
   type UserSettings,
 } from '@kortex/shared';
 import { resolveMediaUrl } from '../../lib/apiClient.js';
-import { OswSlider } from './OswControls.js';
 
 export type GalleryTabId =
   | 'perfil'

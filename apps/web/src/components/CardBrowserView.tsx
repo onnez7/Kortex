@@ -25,7 +25,6 @@ import {
   MoreHorizontal,
   PanelLeft,
   PauseCircle,
-  Pin,
   PlayCircle,
   Plus,
   Replace,
@@ -35,7 +34,6 @@ import {
   Sliders,
   Sparkles,
   Star,
-  StickyNote,
   Tag,
   Trash2,
   TrendingUp,
@@ -67,6 +65,8 @@ import {
   TodoistDropLine,
   type DeckDropZone,
 } from './DeckDragDropHelper.js';
+import { HashiBrowserPanel } from './browser/HashiBrowserPanel.js';
+import { BrowserDialogs, type ActiveBrowserDialog } from './browser/BrowserDialogs.js';
 
 interface CardBrowserViewProps {
   mode: 'browser' | 'hashi';
@@ -110,15 +110,6 @@ interface CardBrowserViewProps {
   onSaveHashiNote: (item: Partial<HashiNote> & { title: string; content: string }) => void;
   onDeleteHashiNote: (item: HashiNote, permanent?: boolean) => void;
 }
-
-const PAPER_COLORS = [
-  { label: 'Vidro Tema', value: '' },
-  { label: 'Amarelo Post-it', value: 'rgba(253, 224, 71, 0.18)' },
-  { label: 'Sakura Rosa', value: 'rgba(249, 168, 212, 0.18)' },
-  { label: 'Matcha Verde', value: 'rgba(134, 239, 172, 0.18)' },
-  { label: 'Céu Azul', value: 'rgba(125, 211, 252, 0.18)' },
-  { label: 'Lavanda', value: 'rgba(216, 180, 254, 0.18)' },
-];
 
 const FLAG_DEFS: Array<{ f: CardFlag; name: string; col: string }> = [
   { f: 1, name: 'Vermelha', col: '#ef4444' },
@@ -166,15 +157,6 @@ const BrowserSortHeader: React.FC<{
     </th>
   );
 };
-
-type ActiveBrowserDialog =
-  | null
-  | { type: 'move_deck'; cardIds: string[] }
-  | { type: 'add_tag'; cardIds: string[] }
-  | { type: 'remove_tag'; cardIds: string[] }
-  | { type: 'set_due'; cardIds: string[] }
-  | { type: 'reposition'; cardIds: string[] }
-  | { type: 'confirm_delete'; noteIds: string[]; cardCount: number };
 
 type CardContextMenuState = {
   x: number;
@@ -281,13 +263,6 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
   const [findStr, setFindStr] = useState('');
   const [replaceStr, setReplaceStr] = useState('');
   const [useRegex, setUseRegex] = useState(false);
-
-  // Hashi state
-  const [hashiView, setHashiView] = useState<'active' | 'trash'>('active');
-  const [hashiSearch, setHashiSearch] = useState('');
-  const [newHashiTitle, setNewHashiTitle] = useState('');
-  const [newHashiBody, setNewHashiBody] = useState('');
-  const [newHashiColor, setNewHashiColor] = useState('');
 
   const cardMenuRef = useRef<HTMLDivElement | null>(null);
   const sidebarMenuRef = useRef<HTMLDivElement | null>(null);
@@ -530,172 +505,13 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
   }, [mode, dialog, selectedIds, selectedArray, filteredCards, cards]);
 
   if (mode === 'hashi') {
-    const visibleNotes = hashiNotes.filter((hn) => {
-      const inTrash = Boolean(hn.trashedAt);
-      if (hashiView === 'trash' ? !inTrash : inTrash) return false;
-      if (!hashiSearch.trim()) return true;
-      const q = hashiSearch.toLowerCase();
-      return hn.title.toLowerCase().includes(q) || hn.content.toLowerCase().includes(q);
-    });
-
     return (
-      <div className="max-w-5xl mx-auto py-4 px-4 space-y-4 pb-24 md:pb-8">
-        <div className="onigiri-card px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <StickyNote className="w-4 h-4" style={{ color: 'var(--accent-color)' }} />
-            <h1 className="text-base font-bold">Hashi Notes · Caderno & Post-its</h1>
-          </div>
-          <div className="flex items-center gap-2 text-xs">
-            <input
-              type="text"
-              value={hashiSearch}
-              onChange={(e) => setHashiSearch(e.target.value)}
-              placeholder="Buscar nas anotações..."
-              className="oni-input px-3 py-1.5"
-            />
-            <button
-              type="button"
-              onClick={() => setHashiView(hashiView === 'active' ? 'trash' : 'active')}
-              className="px-3 py-1.5 rounded-xl border inline-flex items-center gap-1.5 cursor-pointer"
-              style={{ borderColor: 'var(--border)' }}
-            >
-              {hashiView === 'active' ? (
-                <>
-                  {iconStyle === 'emoji' ? <span>🗑</span> : <Trash2 className="w-3.5 h-3.5 opacity-75" />}
-                  <span>Lixeira</span>
-                </>
-              ) : (
-                <>
-                  <ArrowLeft className="w-3.5 h-3.5 opacity-75" />
-                  <span>Voltar às Notas</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-
-        {hashiView === 'active' && (
-          <div className="onigiri-card p-4 space-y-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="text"
-                value={newHashiTitle}
-                onChange={(e) => setNewHashiTitle(e.target.value)}
-                placeholder="Título da anotação..."
-                className="oni-input flex-1 px-3 py-2 text-sm"
-              />
-              <select
-                value={newHashiColor}
-                onChange={(e) => setNewHashiColor(e.target.value)}
-                className="oni-input px-3 py-2 text-xs"
-              >
-                {PAPER_COLORS.map((p) => (
-                  <option key={p.label} value={p.value}>
-                    Cor: {p.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <textarea
-              rows={3}
-              value={newHashiBody}
-              onChange={(e) => setNewHashiBody(e.target.value)}
-              placeholder="Resumos rápidos, mnemônicos, fórmulas ou observações de estudo..."
-              className="oni-input w-full p-3 text-sm"
-            />
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => {
-                  if (!newHashiBody.trim() && !newHashiTitle.trim()) return;
-                  onSaveHashiNote({
-                    title: newHashiTitle || 'Nota Rápida',
-                    content: newHashiBody,
-                    color: newHashiColor,
-                  });
-                  setNewHashiTitle('');
-                  setNewHashiBody('');
-                }}
-                className="onigiri-btn-primary px-4 py-2 rounded-xl text-xs inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Criar Hashi Note</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          {visibleNotes.map((hn) => (
-            <div
-              key={hn.id}
-              className="onigiri-card p-4 space-y-2 flex flex-col justify-between"
-              style={hn.color ? { background: hn.color } : undefined}
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-bold text-sm flex items-center gap-1.5">
-                    {hn.pinned &&
-                      (iconStyle === 'emoji' ? (
-                        <span className="text-amber-400">📌</span>
-                      ) : (
-                        <Pin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                      ))}
-                    <span>{hn.title}</span>
-                  </h3>
-                  <div className="flex items-center gap-1">
-                    {!hn.trashedAt ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onSaveHashiNote({ ...hn, pinned: !hn.pinned })
-                          }
-                          className="p-1 rounded hover:bg-[var(--highlight-bg)] cursor-pointer"
-                          title="Fixar no Bento Dashboard"
-                        >
-                          <Pin className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteHashiNote(hn, false)}
-                          className="p-1 rounded hover:bg-red-500/20 text-red-400 cursor-pointer"
-                          title="Mover para a lixeira"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => onSaveHashiNote({ ...hn, trashedAt: null })}
-                          className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[11px] cursor-pointer"
-                        >
-                          Restaurar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteHashiNote(hn, true)}
-                          className="px-2 py-0.5 rounded bg-red-500/20 text-red-400 text-[11px] cursor-pointer"
-                        >
-                          Excluir Definitivo
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-                <p className="text-xs opacity-90 whitespace-pre-wrap mt-2 leading-relaxed">
-                  {hn.content}
-                </p>
-              </div>
-              <div className="text-[11px] opacity-55 pt-2">
-                {new Date(hn.updatedAt).toLocaleDateString('pt-BR')}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
+      <HashiBrowserPanel
+        hashiNotes={hashiNotes}
+        iconStyle={iconStyle}
+        onSaveHashiNote={onSaveHashiNote}
+        onDeleteHashiNote={onDeleteHashiNote}
+      />
     );
   }
 
@@ -735,7 +551,7 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
       const rangeIds = filteredCards.slice(start, end + 1).map((c) => c.id);
       setSelectedIds((prev) => {
         const next = new Set(e.ctrlKey || e.metaKey ? prev : []);
-        rangeIds.forEach((id) => next.add(id));
+        for (const id of rangeIds) next.add(id);
         return next;
       });
       return;
@@ -1321,40 +1137,36 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
                   setDeckDropZone(null);
                 }}
               >
-                <button
-                  type="button"
-                  onClick={() => toggleSection('decks')}
-                  className="w-full flex items-center justify-between px-1 py-1 oni-eyebrow hover:opacity-100 cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-1">
+                <div className="w-full flex items-center justify-between px-1 py-1">
+                  <button
+                    type="button"
+                    onClick={() => toggleSection('decks')}
+                    className="flex-1 flex items-center gap-1 oni-eyebrow hover:opacity-100 cursor-pointer text-left"
+                  >
                     {collapsedSections.decks ? (
                       <ChevronRight className="w-3 h-3" />
                     ) : (
                       <ChevronDown className="w-3 h-3" />
                     )}
-                    {langBr.decks} ({decks.filter((d) => !d.deleted).length})
-                  </span>
+                    <span>
+                      {langBr.decks} ({decks.filter((d) => !d.deleted).length})
+                    </span>
+                  </button>
                   {onCreateSubdeck && (
-                    <span
-                      role="button"
-                      tabIndex={0}
+                    <button
+                      type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         onCreateSubdeck('');
                       }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.stopPropagation();
-                          onCreateSubdeck('');
-                        }
-                      }}
-                      className="p-0.5 rounded hover:bg-[var(--highlight-bg)]"
+                      className="p-0.5 rounded hover:bg-[var(--highlight-bg)] cursor-pointer"
                       title="Criar novo baralho"
+                      aria-label="Criar novo baralho"
                     >
                       <Plus className="w-3 h-3" />
-                    </span>
+                    </button>
                   )}
-                </button>
+                </div>
                 {!collapsedSections.decks && (
                   <div className="space-y-[2px]">
                     {renderBrowserDeckNodes(deckTree)}
@@ -1667,7 +1479,7 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
                   ) : (
                     <>
                       {topSpacerPx > 0 && (
-                        <tr aria-hidden="true">
+                        <tr>
                           <td colSpan={8} style={{ height: topSpacerPx, padding: 0, border: 0 }} />
                         </tr>
                       )}
@@ -1814,7 +1626,7 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
                         );
                       })}
                       {bottomSpacerPx > 0 && (
-                        <tr aria-hidden="true">
+                        <tr>
                           <td colSpan={8} style={{ height: bottomSpacerPx, padding: 0, border: 0 }} />
                         </tr>
                       )}
@@ -2361,387 +2173,32 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
           );
         })()}
 
-      {/* Themed Modals for Browser Actions (Replaces native window.prompt) */}
-      {dialog && (
-        <div
-          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-          onClick={() => {
-            if (!dialogBusy) setDialog(null);
-          }}
-        >
-          <div
-            className="oni-modal-card w-full max-w-md overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {dialog.type === 'move_deck' && (
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!dialogDeckId) return;
-                  setDialogBusy(true);
-                  try {
-                    await onBatchAction(dialog.cardIds, { type: 'move_deck', deckId: dialogDeckId });
-                    setDialog(null);
-                  } finally {
-                    setDialogBusy(false);
-                  }
-                }}
-              >
-                <div
-                  className="px-5 py-3.5 border-b flex items-center justify-between"
-                  style={{ borderColor: 'var(--border)' }}
-                >
-                  <div className="flex items-center gap-2 font-bold text-sm">
-                    <FolderInput className="w-4 h-4 text-[var(--accent-color)]" />
-                    <span>Alterar Baralho ({dialog.cardIds.length} cartão{dialog.cardIds.length > 1 ? 'ões' : ''})</span>
-                  </div>
-                  <button type="button" onClick={() => setDialog(null)} className="p-1 rounded-lg hover:bg-[var(--highlight-bg)] cursor-pointer">
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-                <div className="p-5 space-y-3">
-                  <input
-                    type="text"
-                    autoFocus
-                    value={dialogDeckFilter}
-                    onChange={(e) => setDialogDeckFilter(e.target.value)}
-                    placeholder="Filtrar baralhos..."
-                    className="oni-input w-full px-3 py-2 text-xs"
-                  />
-                  <div
-                    className="max-h-60 overflow-y-auto rounded-xl border p-1.5 space-y-0.5"
-                    style={{ borderColor: 'var(--border)' }}
-                  >
-                    {nonFilteredDecksSorted
-                      .filter((d) =>
-                        !dialogDeckFilter.trim()
-                          ? true
-                          : d.name.toLowerCase().includes(dialogDeckFilter.trim().toLowerCase())
-                      )
-                      .map((d) => (
-                        <button
-                          key={d.id}
-                          type="button"
-                          onClick={() => setDialogDeckId(d.id)}
-                          className="w-full text-left px-2.5 py-2 rounded-lg text-xs truncate cursor-pointer"
-                          style={{
-                            background: dialogDeckId === d.id ? 'var(--accent-color)' : 'transparent',
-                            color: dialogDeckId === d.id ? 'var(--accent-fg, #fff)' : undefined,
-                            fontWeight: dialogDeckId === d.id ? 600 : 400,
-                          }}
-                        >
-                          {d.icon ? `${d.icon} ${d.name}` : d.name}
-                        </button>
-                      ))}
-                  </div>
-                  <div className="flex justify-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setDialog(null)}
-                      className="px-4 py-2 rounded-xl text-xs font-semibold border hover:bg-[var(--highlight-bg)] cursor-pointer"
-                      style={{ borderColor: 'var(--border)' }}
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={dialogBusy || !dialogDeckId}
-                      className="onigiri-btn-primary px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
-                    >
-                      {dialogBusy ? 'Movendo...' : 'Mover Cartões'}
-                    </button>
-                  </div>
-                </div>
-              </form>
-            )}
-
-            {(dialog.type === 'add_tag' || dialog.type === 'remove_tag') && (
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  const clean = dialogTagInput.trim();
-                  if (!clean) return;
-                  setDialogBusy(true);
-                  try {
-                    await onBatchAction(dialog.cardIds, {
-                      type: dialog.type === 'add_tag' ? 'add_tag' : 'remove_tag',
-                      tag: clean,
-                    });
-                    setDialog(null);
-                  } finally {
-                    setDialogBusy(false);
-                  }
-                }}
-              >
-                <div
-                  className="px-5 py-3.5 border-b flex items-center justify-between"
-                  style={{ borderColor: 'var(--border)' }}
-                >
-                  <div className="flex items-center gap-2 font-bold text-sm">
-                    <Tag className="w-4 h-4 text-[var(--accent-color)]" />
-                    <span>
-                      {dialog.type === 'add_tag' ? 'Adicionar Tag' : 'Remover Tag'} ({dialog.cardIds.length})
-                    </span>
-                  </div>
-                  <button type="button" onClick={() => setDialog(null)} className="p-1 rounded-lg hover:bg-[var(--highlight-bg)] cursor-pointer">
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-                <div className="p-5 space-y-3">
-                  <input
-                    type="text"
-                    autoFocus
-                    value={dialogTagInput}
-                    onChange={(e) => setDialogTagInput(e.target.value)}
-                    placeholder="Ex: aula_01"
-                    className="oni-input w-full px-3 py-2 text-xs"
-                  />
-                  {allTags.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
-                      {allTags.slice(0, 30).map((t) => (
-                        <button
-                          key={t}
-                          type="button"
-                          onClick={() => setDialogTagInput(t)}
-                          className="px-2 py-0.5 rounded-full text-[11px] border hover:bg-[var(--highlight-bg)] cursor-pointer"
-                          style={{ borderColor: 'var(--border)' }}
-                        >
-                          #{t}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <div className="flex justify-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setDialog(null)}
-                      className="px-4 py-2 rounded-xl text-xs font-semibold border hover:bg-[var(--highlight-bg)] cursor-pointer"
-                      style={{ borderColor: 'var(--border)' }}
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={dialogBusy || !dialogTagInput.trim()}
-                      className="onigiri-btn-primary px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
-                    >
-                      {dialogBusy ? 'Aplicando...' : 'Aplicar'}
-                    </button>
-                  </div>
-                </div>
-              </form>
-            )}
-
-            {dialog.type === 'set_due' && (
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  setDialogBusy(true);
-                  try {
-                    await onBatchAction(dialog.cardIds, {
-                      type: 'set_due_days',
-                      spec: dialogDueSpec.trim() || '0',
-                    });
-                    setDialog(null);
-                  } finally {
-                    setDialogBusy(false);
-                  }
-                }}
-              >
-                <div
-                  className="px-5 py-3.5 border-b flex items-center justify-between"
-                  style={{ borderColor: 'var(--border)' }}
-                >
-                  <div className="flex items-center gap-2 font-bold text-sm">
-                    <Clock className="w-4 h-4 text-[var(--accent-color)]" />
-                    <span>Definir Data de Vencimento ({dialog.cardIds.length})</span>
-                  </div>
-                  <button type="button" onClick={() => setDialog(null)} className="p-1 rounded-lg hover:bg-[var(--highlight-bg)] cursor-pointer">
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-                <div className="p-5 space-y-3">
-                  <input
-                    type="text"
-                    autoFocus
-                    value={dialogDueSpec}
-                    onChange={(e) => setDialogDueSpec(e.target.value)}
-                    placeholder='Ex: "0" para hoje, "1" amanhã, ou intervalo "3-7"'
-                    className="oni-input w-full px-3 py-2 text-xs"
-                  />
-                  <p className="text-[11px] opacity-70 leading-relaxed">
-                    Informe dias a partir de hoje (<code>0</code> = hoje, <code>3-7</code> = distribuir aleatoriamente entre 3 e 7 dias).
-                  </p>
-                  <div className="flex justify-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setDialog(null)}
-                      className="px-4 py-2 rounded-xl text-xs font-semibold border hover:bg-[var(--highlight-bg)] cursor-pointer"
-                      style={{ borderColor: 'var(--border)' }}
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={dialogBusy}
-                      className="onigiri-btn-primary px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
-                    >
-                      {dialogBusy ? 'Aplicando...' : 'Definir'}
-                    </button>
-                  </div>
-                </div>
-              </form>
-            )}
-
-            {dialog.type === 'reposition' && (
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  setDialogBusy(true);
-                  try {
-                    await onBatchAction(dialog.cardIds, {
-                      type: 'reposition',
-                      start: Math.max(0, dialogRepoStart),
-                      step: Math.max(1, dialogRepoStep),
-                      randomize: dialogRepoRandom,
-                    });
-                    setDialog(null);
-                  } finally {
-                    setDialogBusy(false);
-                  }
-                }}
-              >
-                <div
-                  className="px-5 py-3.5 border-b flex items-center justify-between"
-                  style={{ borderColor: 'var(--border)' }}
-                >
-                  <div className="flex items-center gap-2 font-bold text-sm">
-                    <Sparkles className="w-4 h-4 text-[var(--accent-color)]" />
-                    <span>Reposicionar Novos Cartões ({dialog.cardIds.length})</span>
-                  </div>
-                  <button type="button" onClick={() => setDialog(null)} className="p-1 rounded-lg hover:bg-[var(--highlight-bg)] cursor-pointer">
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-                <div className="p-5 space-y-3">
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold uppercase opacity-70 mb-1">
-                        Posição inicial
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={dialogRepoStart}
-                        onChange={(e) => setDialogRepoStart(Number(e.target.value))}
-                        className="oni-input w-full px-3 py-2 text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold uppercase opacity-70 mb-1">
-                        Passo (Step)
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        value={dialogRepoStep}
-                        onChange={(e) => setDialogRepoStep(Number(e.target.value))}
-                        className="oni-input w-full px-3 py-2 text-xs"
-                      />
-                    </div>
-                  </div>
-                  <label className="flex items-center gap-2 cursor-pointer text-xs">
-                    <input
-                      type="checkbox"
-                      checked={dialogRepoRandom}
-                      onChange={(e) => setDialogRepoRandom(e.target.checked)}
-                    />
-                    <span>Embaralhar ordem aleatoriamente</span>
-                  </label>
-                  <div className="flex justify-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setDialog(null)}
-                      className="px-4 py-2 rounded-xl text-xs font-semibold border hover:bg-[var(--highlight-bg)] cursor-pointer"
-                      style={{ borderColor: 'var(--border)' }}
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={dialogBusy}
-                      className="onigiri-btn-primary px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
-                    >
-                      {dialogBusy ? 'Aplicando...' : 'Reposicionar'}
-                    </button>
-                  </div>
-                </div>
-              </form>
-            )}
-
-            {dialog.type === 'confirm_delete' && (
-              <div>
-                <div
-                  className="px-5 py-3.5 border-b flex items-center justify-between"
-                  style={{ borderColor: 'var(--border)' }}
-                >
-                  <div className="flex items-center gap-2 font-bold text-sm text-red-400">
-                    <Trash2 className="w-4 h-4" />
-                    <span>Excluir Nota{dialog.noteIds.length > 1 ? 's' : ''}</span>
-                  </div>
-                  <button type="button" onClick={() => setDialog(null)} className="p-1 rounded-lg hover:bg-[var(--highlight-bg)] cursor-pointer">
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-                <div className="p-5 space-y-4">
-                  <p className="text-xs leading-relaxed">
-                    Tem certeza que deseja excluir{' '}
-                    <b>
-                      {dialog.noteIds.length} nota{dialog.noteIds.length > 1 ? 's' : ''}
-                    </b>{' '}
-                    ({dialog.cardCount} cartão{dialog.cardCount > 1 ? 'ões' : ''} selecionado{dialog.cardCount > 1 ? 's' : ''})?
-                    Essa ação removerá os cartões do baralho e da sua coleção.
-                  </p>
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      disabled={dialogBusy}
-                      onClick={() => setDialog(null)}
-                      className="px-4 py-2 rounded-xl text-xs font-semibold border hover:bg-[var(--highlight-bg)] cursor-pointer"
-                      style={{ borderColor: 'var(--border)' }}
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="button"
-                      disabled={dialogBusy}
-                      onClick={async () => {
-                        setDialogBusy(true);
-                        try {
-                          if (onDeleteNotes) {
-                            await onDeleteNotes(dialog.noteIds);
-                          } else {
-                            for (const nid of dialog.noteIds) {
-                              onDeleteNote(nid);
-                            }
-                          }
-                          setSelectedIds(new Set());
-                          setDialog(null);
-                        } finally {
-                          setDialogBusy(false);
-                        }
-                      }}
-                      className="px-4 py-2 rounded-xl text-xs font-semibold bg-red-600 hover:bg-red-500 text-white cursor-pointer disabled:opacity-50"
-                    >
-                      {dialogBusy ? 'Excluindo...' : 'Excluir definitivamente'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      <BrowserDialogs
+        dialog={dialog}
+        dialogBusy={dialogBusy}
+        setDialogBusy={setDialogBusy}
+        onClose={() => setDialog(null)}
+        dialogDeckId={dialogDeckId}
+        setDialogDeckId={setDialogDeckId}
+        dialogDeckFilter={dialogDeckFilter}
+        setDialogDeckFilter={setDialogDeckFilter}
+        nonFilteredDecksSorted={nonFilteredDecksSorted}
+        dialogTagInput={dialogTagInput}
+        setDialogTagInput={setDialogTagInput}
+        allTags={allTags}
+        dialogDueSpec={dialogDueSpec}
+        setDialogDueSpec={setDialogDueSpec}
+        dialogRepoStart={dialogRepoStart}
+        setDialogRepoStart={setDialogRepoStart}
+        dialogRepoStep={dialogRepoStep}
+        setDialogRepoStep={setDialogRepoStep}
+        dialogRepoRandom={dialogRepoRandom}
+        setDialogRepoRandom={setDialogRepoRandom}
+        onBatchAction={onBatchAction}
+        onDeleteNote={onDeleteNote}
+        onDeleteNotes={onDeleteNotes}
+        onClearSelection={() => setSelectedIds(new Set())}
+      />
     </div>
   );
 };

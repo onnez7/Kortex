@@ -82,6 +82,7 @@ const SafeAvatar: React.FC<{
     const initial = (name || '?').trim().slice(0, 1).toUpperCase();
     return (
       <div
+        role="img"
         className={`${className} flex items-center justify-center font-bold select-none`}
         style={{
           background: 'var(--accent-color)',

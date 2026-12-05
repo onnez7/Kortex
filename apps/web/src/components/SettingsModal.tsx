@@ -15,7 +15,6 @@ import {
   Layers,
   Layout,
   Monitor,
-  Moon,
   Palette,
   RefreshCw,
   RotateCcw,
@@ -23,7 +22,6 @@ import {
   Sidebar as SidebarIcon,
   Smartphone,
   Sparkles,
-  Sun,
   Timer,
   Trash2,
   Upload,
@@ -34,12 +32,9 @@ import {
   OFFICIAL_ONIGIRI_THEME_ORDER,
   ONIGIRI_LANGUAGES,
   ONIGIRI_THEMES,
-  createDefaultDesktopSettings,
-  createDefaultUserSettings,
   getLanguagePack,
   type AppLanguage,
   type Deck,
-  type DesktopAppSettings,
   type Note,
   type ThemeDefinition,
   type ThemeMode,
@@ -48,6 +43,13 @@ import {
   type UserSettings,
 } from '@kortex/shared';
 import { MobileSettingsView } from './MobileSettingsView.js';
+import { DesktopSettingsPage } from './settings/DesktopSettingsPage.js';
+import {
+  LANGUAGE_CARD_META,
+  LANGUAGE_DISPLAY_ORDER,
+  LanguageHoldCard,
+  ThemeHoldCard,
+} from './settings/HoldToApplyCards.js';
 import { KomeThemePanel } from './settings/KomeThemePanel.js';
 import {
   GALLERY_TAB_DEFS,
@@ -84,7 +86,6 @@ import {
   getServerBaseUrl,
   pullFromAnkiWebApi,
   pushToAnkiWebApi,
-  resolveMediaUrl,
   setServerBaseUrl,
   triggerServerBackupApi,
   uploadMediaFileApi,
@@ -282,253 +283,6 @@ const OswSlider: React.FC<{
         />
       </div>
     </div>
-  );
-};
-
-const LANGUAGE_CARD_META: Record<
-  AppLanguage,
-  {
-    short: string;
-    badge: string;
-    hello: string;
-    native: string;
-    save: string;
-    search: string;
-    modes: string;
-    themes: string;
-  }
-> = {
-  en: { short: 'US', badge: 'EN', hello: 'Hello', native: 'English', save: 'Save', search: 'Search', modes: 'Modes', themes: 'Themes' },
-  'fr-FR': { short: 'FR', badge: 'FR-FR', hello: 'Bonjour', native: 'Français', save: 'Enregistrer', search: 'Rechercher', modes: 'Modes', themes: 'Thèmes' },
-  'es-ES': { short: 'ES', badge: 'ES-ES', hello: '¡Hola!', native: 'Español', save: 'Guardar', search: 'Buscar', modes: 'Modos', themes: 'Temas' },
-  'pt-BR': { short: 'BR', badge: 'PT-BR', hello: 'Olá', native: 'Português', save: 'Salvar', search: 'Buscar', modes: 'Modos', themes: 'Temas' },
-  'de-DE': { short: 'DE', badge: 'DE-DE', hello: 'Hallo', native: 'Deutsch', save: 'Speichern', search: 'Suchen', modes: 'Modi', themes: 'Designs' },
-  'zh-CN': { short: 'CN', badge: 'ZH-CN', hello: '你好', native: '简体中文', save: '保存', search: '搜索', modes: '模式', themes: '主题' },
-  'ja-JP': { short: 'JP', badge: 'JA-JP', hello: 'こんにちは', native: '日本語', save: '保存', search: '検索', modes: 'モード', themes: 'テーマ' },
-  'ko-KR': { short: 'KR', badge: 'KO-KR', hello: '안녕하세요', native: '한국어', save: '저장', search: '검색', modes: '모드', themes: '테마' },
-};
-
-const LANGUAGE_DISPLAY_ORDER: AppLanguage[] = [
-  'en',
-  'fr-FR',
-  'es-ES',
-  'pt-BR',
-  'de-DE',
-  'zh-CN',
-  'ja-JP',
-  'ko-KR',
-];
-
-const ThemeHoldCard: React.FC<{
-  name: string;
-  def: ThemeDefinition;
-  active: boolean;
-  holdLabel?: string;
-  onApply: () => void;
-  onRemove?: () => void;
-}> = ({ name, def, active, holdLabel = 'Segure 3 s para aplicar', onApply, onRemove }) => {
-  const [holding, setHolding] = useState(false);
-  const timerRef = useRef<number | null>(null);
-
-  const cancelHold = () => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    setHolding(false);
-  };
-
-  useEffect(() => cancelHold, []);
-
-  const startHold = (e: React.PointerEvent) => {
-    if (e.button !== 0 || active) return;
-    cancelHold();
-    setHolding(true);
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null;
-      setHolding(false);
-      onApply();
-    }, 3000);
-  };
-
-  const lightBg = def.light['--bg'];
-  const accent = def.light['--accent-color'] || def.dark['--accent-color'];
-  const darkBg = def.dark['--bg'];
-
-  return (
-    <div className="relative group/tile select-none">
-      <button
-        type="button"
-        onPointerDown={startHold}
-        onPointerUp={cancelHold}
-        onPointerLeave={cancelHold}
-        onPointerCancel={cancelHold}
-        onContextMenu={(e) => e.preventDefault()}
-        className={`osw-theme-tile w-full text-left flex flex-col gap-2 cursor-pointer ${
-          active ? 'is-active' : ''
-        }`}
-        title={active ? `Tema ativo: ${name}` : `Segure por 3 segundos para aplicar "${name}"`}
-      >
-        <span className="osw-theme-art-wrap relative">
-          <span className="osw-theme-peek osw-theme-peek-a" style={{ background: lightBg }} />
-          <span className="osw-theme-peek osw-theme-peek-b" style={{ background: accent }} />
-          <span className="osw-theme-art">
-            <span className="osw-theme-band" style={{ background: lightBg }} />
-            <span className="osw-theme-band" style={{ background: accent }} />
-            <span className="osw-theme-band" style={{ background: darkBg }} />
-          </span>
-          {!active && (
-            <span
-              className={`pointer-events-none absolute inset-x-1.5 bottom-2 z-20 flex justify-center transition-opacity duration-150 ${
-                holding ? 'opacity-100' : 'opacity-0 group-hover/tile:opacity-100'
-              }`}
-            >
-              <span className={`osw-theme-hold-pill ${holding ? 'is-holding' : ''}`}>
-                <span className="osw-theme-hold-fill" />
-                <span className="relative z-10 inline-flex items-center gap-1.5 px-2.5 py-1 text-[10.5px] font-semibold whitespace-nowrap">
-                  <span className="w-2.5 h-2.5 rounded-full border border-current inline-flex items-center justify-center shrink-0">
-                    <span className="w-1 h-1 rounded-full bg-current" />
-                  </span>
-                  <span>{holdLabel}</span>
-                </span>
-              </span>
-            </span>
-          )}
-        </span>
-
-        <span className="px-0.5">
-          <span className="block font-semibold text-[12.5px] truncate">{name}</span>
-          <span
-            className="flex items-center gap-1.5 text-[10.5px]"
-            style={{ color: 'var(--osw-fg-faint)' }}
-          >
-            <span
-              className="w-1.5 h-1.5 rounded-full"
-              style={{ background: def.light['--accent-color'] }}
-            />
-            <span
-              className="w-1.5 h-1.5 rounded-full"
-              style={{ background: def.dark['--accent-color'] }}
-            />
-            <span>Claro · Escuro</span>
-          </span>
-        </span>
-      </button>
-
-      {onRemove && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onRemove();
-          }}
-          className="opacity-0 group-hover/tile:opacity-100 absolute top-2 right-2 z-30 w-6 h-6 rounded-full bg-black/65 text-white flex items-center justify-center cursor-pointer"
-          title="Remover tema personalizado"
-        >
-          <Trash2 className="w-3 h-3" />
-        </button>
-      )}
-    </div>
-  );
-};
-
-const LanguageHoldCard: React.FC<{
-  code: AppLanguage;
-  meta: (typeof LANGUAGE_CARD_META)[AppLanguage];
-  selected: boolean;
-  holdLabel: string;
-  activeLabel: string;
-  onHover: (code: AppLanguage | null) => void;
-  onApply: () => void;
-}> = ({ code, meta, selected, holdLabel, activeLabel, onHover, onApply }) => {
-  const [holding, setHolding] = useState(false);
-  const timerRef = useRef<number | null>(null);
-
-  const cancelHold = () => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    setHolding(false);
-  };
-
-  useEffect(() => cancelHold, []);
-
-  const startHold = (e: React.PointerEvent) => {
-    if (e.button !== 0 || selected) return;
-    cancelHold();
-    onHover(code);
-    setHolding(true);
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null;
-      setHolding(false);
-      onApply();
-    }, 3000);
-  };
-
-  return (
-    <button
-      type="button"
-      onMouseEnter={() => onHover(code)}
-      onMouseLeave={() => {
-        cancelHold();
-        onHover(null);
-      }}
-      onPointerDown={startHold}
-      onPointerUp={cancelHold}
-      onPointerCancel={cancelHold}
-      onContextMenu={(e) => e.preventDefault()}
-      className="group/lang p-4 rounded-[18px] text-left flex flex-col justify-between min-h-[144px] transition-all cursor-pointer relative overflow-hidden select-none hover:bg-[var(--osw-surface-alt)]"
-      style={{
-        background: selected ? 'var(--osw-accent-wash)' : 'var(--osw-surface)',
-        border: `1px solid ${selected ? 'var(--osw-accent-line)' : 'var(--osw-hairline)'}`,
-      }}
-      title={selected ? `${activeLabel}: ${meta.native}` : `${holdLabel} (${meta.native})`}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[14px] font-bold tracking-wide">{meta.short}</span>
-        <span
-          className="text-[10px] font-semibold uppercase tracking-wider"
-          style={{ color: 'var(--osw-fg-faint)' }}
-        >
-          {meta.badge}
-        </span>
-      </div>
-
-      <div className="text-[20px] font-semibold leading-snug my-2 truncate">{meta.hello}</div>
-
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[12px]" style={{ color: 'var(--osw-fg-muted)' }}>
-          {meta.native}
-        </span>
-        {selected && (
-          <span
-            className="w-5 h-5 rounded-full flex items-center justify-center shrink-0"
-            style={{ background: 'var(--osw-accent)', color: 'var(--osw-accent-fg)' }}
-          >
-            <Check className="w-3 h-3 stroke-[3]" />
-          </span>
-        )}
-      </div>
-
-      {!selected && (
-        <span
-          className={`pointer-events-none absolute inset-x-2 bottom-2.5 z-20 flex justify-center transition-opacity duration-150 ${
-            holding ? 'opacity-100' : 'opacity-0 group-hover/lang:opacity-100'
-          }`}
-        >
-          <span className={`osw-theme-hold-pill ${holding ? 'is-holding' : ''}`}>
-            <span className="osw-theme-hold-fill" />
-            <span className="relative z-10 inline-flex items-center gap-1.5 px-2.5 py-1 text-[10.5px] font-semibold whitespace-nowrap">
-              <span className="w-2.5 h-2.5 rounded-full border border-current inline-flex items-center justify-center shrink-0">
-                <span className="w-1 h-1 rounded-full bg-current" />
-              </span>
-              <span>{holdLabel}</span>
-            </span>
-          </span>
-        </span>
-      )}
-    </button>
   );
 };
 
@@ -1573,6 +1327,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
                         <button
                           type="button"
+                          role="switch"
+                          aria-checked={on}
+                          aria-label={m.title}
                           onClick={() => {
                             const nextVal = !on;
                             if (m.key === 'fullScreenMode' && typeof document !== 'undefined') {
@@ -2122,6 +1879,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
                         <button
                           type="button"
+                          role="switch"
+                          aria-checked={settings.gamification.enabled}
+                          aria-label="Ativar Hub de Gamificação Kortex"
                           onClick={() =>
                             commit({
                               ...settings,
@@ -2147,6 +1907,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
                         <button
                           type="button"
+                          role="switch"
+                          aria-checked={settings.gamification.focusComboEnabled !== false}
+                          aria-label="Combo de Foco no Revisor (Multiplicador XP)"
                           onClick={() =>
                             commit({
                               ...settings,
@@ -2240,6 +2003,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
                         <button
                           type="button"
+                          role="switch"
+                          aria-checked={settings.gamification.mochiEnabled}
+                          aria-label="Notificações do Mascote Mochi"
                           onClick={() =>
                             commit({
                               ...settings,
@@ -2323,126 +2089,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* ============================================================
                * PAGE 17: CONFIGURAÇÕES DO COMPUTADOR (DESKTOP APP)
                * ============================================================ */}
-              {!search.trim() && page === 'desktop' && (() => {
-                const desk: DesktopAppSettings = {
-                  ...createDefaultDesktopSettings(),
-                  ...(settings.desktopSettings || {}),
-                };
-                const patchDesk = (p: Partial<DesktopAppSettings>) =>
-                  commit({ ...settings, desktopSettings: { ...desk, ...p } });
-                return (
-                  <div className="space-y-4 pb-10">
-                    <div
-                      className="p-5 rounded-[18px] space-y-4"
-                      style={{
-                        background: 'var(--osw-surface)',
-                        border: '1px solid var(--osw-hairline)',
-                      }}
-                    >
-                      <div className="flex items-center justify-between gap-3 flex-wrap">
-                        <div className="flex items-center gap-3">
-                          <div
-                            className="w-10 h-10 rounded-2xl flex items-center justify-center"
-                            style={{ background: 'var(--osw-accent)', color: 'var(--osw-accent-fg)' }}
-                          >
-                            <Monitor className="w-5 h-5" />
-                          </div>
-                          <div>
-                            <div className="font-bold text-sm">App para Computador (Windows, macOS & Linux)</div>
-                            <div className="text-[11.5px]" style={{ color: 'var(--osw-fg-muted)' }}>
-                              Motor nativo Tauri v2 leve (~15 MB) com bandeja do sistema, offline total e suporte a arquivos .apkg.
-                            </div>
-                          </div>
-                        </div>
-                        <a
-                          href="/downloads"
-                          className="px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5"
-                          style={{ background: 'var(--osw-accent)', color: 'var(--osw-accent-fg)' }}
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>Central de Downloads</span>
-                        </a>
-                      </div>
-
-                      <div className="space-y-2.5">
-                        {[
-                          {
-                            key: 'minimizeToTray' as const,
-                            title: 'Minimizar para a Bandeja do Sistema (System Tray)',
-                            desc: 'Mantém o Kortex pronto em segundo plano ao fechar a janela.',
-                          },
-                          {
-                            key: 'launchAtStartup' as const,
-                            title: 'Iniciar com o Sistema Operacional',
-                            desc: 'Abre silenciosamente na bandeja quando você liga o computador.',
-                          },
-                          {
-                            key: 'autoSyncOnLaunch' as const,
-                            title: 'Sincronizar Automaticamente ao Abrir',
-                            desc: 'Baixa suas revisões feitas no celular assim que o app desktop inicia.',
-                          },
-                          {
-                            key: 'autoSyncOnClose' as const,
-                            title: 'Sincronizar ao Fechar o App',
-                            desc: 'Envia todas as revisões pendentes antes de encerrar o aplicativo.',
-                          },
-                          {
-                            key: 'localBackupBeforeSync' as const,
-                            title: 'Backup Automático Antes de Sincronização Completa',
-                            desc: 'Cria ponto de restauração seguro antes de sobrescrever coleções.',
-                          },
-                        ].map((row) => (
-                          <div
-                            key={row.key}
-                            className="p-3.5 rounded-[14px] flex items-center justify-between gap-3"
-                            style={{ background: 'var(--osw-panel)' }}
-                          >
-                            <div>
-                              <div className="font-semibold text-[13px]">{row.title}</div>
-                              <div className="text-[11.5px]" style={{ color: 'var(--osw-fg-muted)' }}>
-                                {row.desc}
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => patchDesk({ [row.key]: !desk[row.key] })}
-                              className={`osw-sq-switch ${desk[row.key] ? 'is-on' : ''}`}
-                            />
-                          </div>
-                        ))}
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-                        <div className="p-3.5 rounded-[14px] space-y-1.5" style={{ background: 'var(--osw-panel)' }}>
-                          <div className="text-xs font-semibold">Atalho Global (Adicionar Cartão Rápido)</div>
-                          <input
-                            type="text"
-                            value={desk.globalQuickAddShortcut}
-                            onChange={(e) => patchDesk({ globalQuickAddShortcut: e.target.value })}
-                            className="oni-input w-full px-3 py-2 text-xs font-mono"
-                            placeholder="Ctrl+Shift+A"
-                          />
-                        </div>
-                        <div className="p-3.5 rounded-[14px] space-y-2" style={{ background: 'var(--osw-panel)' }}>
-                          <div className="flex items-center justify-between text-xs font-semibold">
-                            <span>Zoom da Janela Desktop</span>
-                            <span>{desk.windowZoomPct}%</span>
-                          </div>
-                          <input
-                            type="range"
-                            min={80}
-                            max={130}
-                            step={5}
-                            value={desk.windowZoomPct}
-                            onChange={(e) => patchDesk({ windowZoomPct: Number(e.target.value) })}
-                            className="w-full accent-[var(--osw-accent)] cursor-pointer"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
+              {!search.trim() && page === 'desktop' && (
+                <DesktopSettingsPage settings={settings} onCommit={commit} />
+              )}
             </div>
 
             {/* Bottom Floating Toast inside `.osw-main` */}

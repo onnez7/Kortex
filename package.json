@@ -15,12 +15,15 @@
     "dev:web": "pnpm --filter @kortex/web dev",
     "build": "pnpm --filter @kortex/shared build && pnpm --filter @kortex/web build && pnpm --filter @kortex/server build",
     "typecheck": "pnpm --filter @kortex/shared build && pnpm --filter @kortex/server build && pnpm --filter @kortex/web exec tsc -b --noEmit",
+    "lint": "biome lint packages apps/server/src apps/web/src",
+    "format": "biome format --write packages apps/server/src apps/web/src",
     "test": "pnpm --filter @kortex/shared build && pnpm --filter @kortex/shared test && pnpm --filter @kortex/server build && pnpm --filter @kortex/server test",
     "desktop:dev": "pnpm --filter @kortex/desktop dev",
     "desktop:build": "pnpm --filter @kortex/desktop build",
     "mobile:sync": "pnpm --filter @kortex/mobile sync"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
     "@types/node": "^22.10.0",
     "typescript": "^5.7.2"
   }

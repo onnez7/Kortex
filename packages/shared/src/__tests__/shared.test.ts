@@ -17,12 +17,14 @@ import {
   filterCardsByAnkiQuery,
   formatIntervalHuman,
   KORTEX_THEMES,
+  mergeUserSettingsByDomain,
   ONIGIRI_THEMES,
   parseStepsToMs,
   previewCardRatings,
   renderCardContent,
   resolveThemeCssVariables,
   sanitizeInlineWhiteBackgrounds,
+  stampSettingsDomains,
   type Card,
   type Deck,
   type Note,
@@ -579,4 +581,83 @@ test('buildDeckTree rolls up hierarchical :: subdeck counts, respects daily revl
   };
   const treeAfter = buildDeckTree(decks, cards, now, { revlogs: [doneLog] });
   assert.equal(treeAfter.find((n) => n.deck.id === 'd-parent')!.counts.newCount, 1);
+});
+
+test('Domain-level UserSettings merge preserves concurrent multi-device UI, profile, gamification, and Pomodoro edits without overwrites', () => {
+  const base = stampSettingsDomains(null, createDefaultUserSettings(), 1000);
+
+  // Device A edits UI theme at T=2000, then Profile bio at T=3000
+  const deviceA = stampSettingsDomains(
+    stampSettingsDomains(
+      base,
+      { ...base, themeName: 'Nord', themeMode: 'light' },
+      2000
+    ),
+    {
+      ...base,
+      themeName: 'Nord',
+      themeMode: 'light',
+      profile: { ...base.profile!, bio: 'Estudando medicina no PC' },
+    },
+    3000
+  );
+
+  // Device B (offline from T=1000) earns XP, achievement, and logs a Pomodoro day at T=2500
+  const deviceB = stampSettingsDomains(
+    base,
+    {
+      ...base,
+      gamification: {
+        ...base.gamification,
+        nookXp: 640,
+        nookLevel: 3,
+        coins: 120,
+        achievementsEarned: ['first_review', 'combo_10'],
+      },
+      studyTools: {
+        ...base.studyTools!,
+        pomodoroHistory: [
+          { date: '2026-12-05', completedCycles: 3, focusedMinutes: 75 },
+        ],
+      },
+    },
+    2500
+  );
+
+  // Even when Device A has another older achievement/pomodoro day, both sets must combine cleanly!
+  deviceA.gamification.achievementsEarned = ['first_review', 'streak_7'];
+  deviceA.studyTools = {
+    ...deviceA.studyTools!,
+    pomodoroHistory: [
+      { date: '2026-12-04', completedCycles: 2, focusedMinutes: 50 },
+      { date: '2026-12-05', completedCycles: 1, focusedMinutes: 25 },
+    ],
+  };
+
+  const merged = mergeUserSettingsByDomain(deviceA, deviceB);
+  assert.equal(merged.themeName, 'Nord');
+  assert.equal(merged.themeMode, 'light');
+  assert.equal(merged.profile?.bio, 'Estudando medicina no PC');
+  assert.equal(merged.gamification.nookXp, 640);
+  assert.equal(merged.gamification.coins, 120);
+  assert.deepEqual(
+    new Set(merged.gamification.achievementsEarned),
+    new Set(['first_review', 'streak_7', 'combo_10'])
+  );
+  assert.equal(merged.studyTools?.pomodoroHistory?.length, 2);
+  assert.equal(
+    merged.studyTools?.pomodoroHistory?.find((h) => h.date === '2026-12-05')?.completedCycles,
+    3
+  );
+
+  // Legacy payload without sectionUpdatedAt falls back cleanly to updatedAt
+  const legacyIncoming = {
+    ...createDefaultUserSettings(),
+    themeName: 'Dracula',
+    updatedAt: 5000,
+  };
+  delete legacyIncoming.sectionUpdatedAt;
+  const legacyMerged = mergeUserSettingsByDomain(merged, legacyIncoming);
+  assert.equal(legacyMerged.themeName, 'Dracula');
+  assert.equal(legacyMerged.gamification.nookXp, 640);
 });

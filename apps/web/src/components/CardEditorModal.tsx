@@ -226,7 +226,7 @@ export const CardEditorModal: React.FC<CardEditorModalProps> = ({
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
       recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
+        for (const t of stream.getTracks()) t.stop();
         const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
         const file = new File([blob], `voz_${Date.now()}.webm`, { type: 'audio/webm' });
         await handleMediaAttach(fieldIdx, file);

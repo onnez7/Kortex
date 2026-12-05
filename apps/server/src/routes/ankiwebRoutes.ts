@@ -9,6 +9,7 @@ import { getEncryptionSecret, requireAuth } from '../auth.js';
 import { sanitizeMediaFilename, writeFileAtomic, type OmusubiDatabase } from '../db.js';
 import { guessMimeType, importApkgFromFile } from '../apkg/importer.js';
 import { exportApkgToFile } from '../apkg/exporter.js';
+import { ankiwebConnectSchema } from '../schemas.js';
 
 /**
  * Minimum cooldown between manual AnkiWeb sync clicks (60 seconds)
@@ -357,7 +358,7 @@ export async function registerAnkiWebRoutes(
     return buildStatus(user.sub);
   });
 
-  app.post('/api/ankiweb/connect', async (req, reply) => {
+  app.post('/api/ankiweb/connect', { schema: ankiwebConnectSchema }, async (req, reply) => {
     const user = requireAuth(req, reply);
     if (!user) return;
 

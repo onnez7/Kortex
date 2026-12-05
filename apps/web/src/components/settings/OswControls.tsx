@@ -103,6 +103,9 @@ export const OswToggleRow: React.FC<{
     </div>
     <button
       type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={title}
       onClick={() => onChange(!checked)}
       className={`osw-sq-switch ${checked ? 'is-on' : ''}`}
     />

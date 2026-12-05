@@ -6,13 +6,17 @@ import {
   createDefaultDeckConfig,
   createDefaultUserSettings,
   createStockNotetypes,
+  detectChangedSettingsDomains,
   extractClozeOrdinals,
   extractImageOcclusionOrdinals,
   filterCardsByAnkiQuery,
   findEmptyCardIds,
   getStartOfStudyDayMs,
+  mergeUserSettingsByDomain,
+  normalizeUserSettings,
   renderCardContent,
   resolveDeckConfig,
+  stampSettingsDomains,
   stripHtmlForCheck,
   type Card,
   type CardFlag,
@@ -24,10 +28,12 @@ import {
   type Notetype,
   type ReviewLogEntry,
   type ReviewRating,
+  type SettingsDomain,
   type StudyDashboardStats,
   type SyncChangeset,
   type UserSettings,
 } from '@kortex/shared';
+export { normalizeUserSettings } from '@kortex/shared';
 import { getAuthToken, syncWithServerApi } from './apiClient.js';
 import { clearOfflineMediaCache } from './offlineMediaCache.js';
 import { isNativeMobileRuntime } from './nativeBridge.js';
@@ -150,90 +156,23 @@ export async function getDirtyCount(): Promise<number> {
   );
 }
 
-function fixLegacyWallpaperUrl(url: string | undefined, fallback: string): string {
-  if (!url) return url ?? fallback;
-  if (url.includes('/assets/onigiri/wallpapers/mountain-dusk.png'))
-    return '/assets/wallpapers/mountain-dusk.svg';
-  if (url.includes('/assets/onigiri/wallpapers/forest-sanctuary.png'))
-    return '/assets/wallpapers/forest-sanctuary.svg';
-  if (url.includes('/assets/onigiri/wallpapers/nature-valley.png'))
-    return '/assets/wallpapers/sakura-valley.svg';
-  if (url.includes('/assets/onigiri/wallpapers/dreamy-clouds.png'))
-    return '/assets/wallpapers/dreamy-clouds.svg';
-  if (url.includes('/assets/onigiri/wallpapers/tokyo-twilight.png'))
-    return '/assets/wallpapers/tokyo-twilight.svg';
-  return url;
-}
-
-function fixLegacyProfileUrl(url: string | undefined, fallback: string): string {
-  if (!url) return fallback;
-  if (url.includes('/assets/onigiri/profile/onigiri-san.png')) return '/assets/kortex/avatar.svg';
-  if (url.includes('/assets/onigiri/profile/onigiri-bg.png')) return '/assets/kortex/cover.svg';
-  return url;
-}
-
-export function normalizeUserSettings(raw?: Partial<UserSettings>): UserSettings {
-  const defaults = createDefaultUserSettings();
-  if (!raw) return defaults;
-
-  // Ensure any newly introduced bento widget IDs exist in bentoWidgets
-  const existingWidgets = Array.isArray(raw.bentoWidgets) ? [...raw.bentoWidgets] : [];
-  const seenIds = new Set(existingWidgets.map((w) => w.id));
-  let maxOrder = existingWidgets.reduce((m, w) => Math.max(m, w.order), 0);
-  for (const defW of defaults.bentoWidgets) {
-    if (!seenIds.has(defW.id)) {
-      existingWidgets.push({ ...defW, order: ++maxOrder });
-    }
-  }
-
-  const normalizedAppName =
-    !raw.appName || raw.appName === 'Onigiri' || raw.appName === 'Omusubi'
-      ? defaults.appName
-      : raw.appName;
-  const normalizedGreeting =
-    raw.greetingTitle === 'Welcome to Onigiri!' ? '' : raw.greetingTitle ?? defaults.greetingTitle;
-
-  const mergedProfile = { ...defaults.profile!, ...(raw.profile || {}) };
-  mergedProfile.avatarUrl = fixLegacyProfileUrl(mergedProfile.avatarUrl, defaults.profile!.avatarUrl);
-  mergedProfile.bannerUrl = fixLegacyProfileUrl(mergedProfile.bannerUrl, defaults.profile!.bannerUrl);
-
-  return {
-    ...defaults,
-    ...raw,
-    appName: normalizedAppName,
-    greetingTitle: normalizedGreeting,
-    wallpaperDark: fixLegacyWallpaperUrl(raw.wallpaperDark, defaults.wallpaperDark),
-    wallpaperLight: fixLegacyWallpaperUrl(raw.wallpaperLight, defaults.wallpaperLight),
-    bentoWidgets: existingWidgets.length > 0 ? existingWidgets : defaults.bentoWidgets,
-    profile: mergedProfile,
-    syncPolicy: { ...defaults.syncPolicy!, ...(raw.syncPolicy || {}) },
-    immersion: { ...defaults.immersion!, ...(raw.immersion || {}) },
-    typography: { ...defaults.typography!, ...(raw.typography || {}) },
-    menuStyle: { ...defaults.menuStyle!, ...(raw.menuStyle || {}) },
-    sidebarStyle: { ...defaults.sidebarStyle!, ...(raw.sidebarStyle || {}) },
-    overviewStyle: { ...defaults.overviewStyle!, ...(raw.overviewStyle || {}) },
-    reviewerStyle: { ...defaults.reviewerStyle!, ...(raw.reviewerStyle || {}) },
-    studyTools: { ...defaults.studyTools!, ...(raw.studyTools || {}) },
-    komeSettings: {
-      ...defaults.komeSettings!,
-      ...(raw.komeSettings || {}),
-      activeCardColors: {
-        ...defaults.komeSettings!.activeCardColors,
-        ...(raw.komeSettings?.activeCardColors || {}),
-      },
-    },
-    galleryAssets: Array.isArray(raw.galleryAssets) ? raw.galleryAssets : defaults.galleryAssets,
-    mobileSettings: { ...defaults.mobileSettings!, ...(raw.mobileSettings || {}) },
-    desktopSettings: { ...defaults.desktopSettings!, ...(raw.desktopSettings || {}) },
-    gamification: {
-      ...defaults.gamification,
-      ...(raw.gamification || {}),
-      companion: {
-        ...defaults.gamification.companion,
-        ...(raw.gamification?.companion || {}),
-      },
-    },
-  };
+export async function saveLocalSettings(
+  next: UserSettings,
+  forcedDomains?: SettingsDomain[]
+): Promise<UserSettings> {
+  const now = Date.now();
+  let updated: UserSettings = normalizeUserSettings({ ...next, updatedAt: now });
+  await localDb.transaction('rw', [localDb.meta], async () => {
+    const prevRaw = await getMeta<Partial<UserSettings>>('settings', {});
+    const prevOrNull =
+      prevRaw && Object.keys(prevRaw).length > 0 ? normalizeUserSettings(prevRaw) : null;
+    updated = stampSettingsDomains(prevOrNull, updated, now, forcedDomains);
+    await setMeta('settings', updated);
+    const raw = await getMeta<Partial<DirtyQueues>>('dirty', {});
+    const dirty: DirtyQueues = { ...EMPTY_DIRTY, ...raw, settingsDirty: true };
+    await setMeta('dirty', dirty);
+  });
+  return updated;
 }
 
 export async function ensureLocalInitialized(): Promise<void> {
@@ -549,17 +488,6 @@ export async function loadLocalSnapshot(): Promise<{
       settings.gamification.dayRolloverHour ?? 4
     ),
   };
-}
-
-export async function saveLocalSettings(next: UserSettings): Promise<UserSettings> {
-  const updated: UserSettings = normalizeUserSettings({ ...next, updatedAt: Date.now() });
-  await localDb.transaction('rw', [localDb.meta], async () => {
-    await setMeta('settings', updated);
-    const raw = await getMeta<Partial<DirtyQueues>>('dirty', {});
-    const dirty: DirtyQueues = { ...EMPTY_DIRTY, ...raw, settingsDirty: true };
-    await setMeta('dirty', dirty);
-  });
-  return updated;
 }
 
 export async function upsertLocalDeckConfig(
@@ -1157,7 +1085,7 @@ export async function recordLocalReview(
     ),
     updatedAt: Date.now(),
   };
-  const savedSettings = await saveLocalSettings(updatedSettings);
+  const savedSettings = await saveLocalSettings(updatedSettings, ['gamification']);
 
   return {
     previousCardSnapshot: card,
@@ -1641,46 +1569,73 @@ async function performDeltaSyncInternal(forceFullPull = false): Promise<{
         liveDirty.settingsDirty && (!pushedSettingsTs || localCurBefore.updatedAt > pushedSettingsTs)
       );
 
-      if (pull.changes.settings && !localSettingsModifiedInFlight) {
+      if (pull.changes.settings) {
         const localCur = localCurBefore;
         const remoteNorm = normalizeUserSettings(pull.changes.settings);
         const pol = localCur.syncPolicy;
-        // Preserve device-local mobile/desktop preferences when merging settings from another device
-        const devicePreserved = isNativeMobileRuntime()
-          ? { mobileSettings: localCur.mobileSettings }
-          : { desktopSettings: localCur.desktopSettings };
+        // Preserve device-local mobile/desktop preferences and any domains edited while sync was in-flight
+        const devicePreserved: SettingsDomain = isNativeMobileRuntime() ? 'mobile' : 'desktop';
+        const inFlightDomains: SettingsDomain[] = localSettingsModifiedInFlight
+          ? changes.settings
+            ? detectChangedSettingsDomains(normalizeUserSettings(changes.settings), localCurBefore)
+            : ['ui', 'profile', 'gamification', 'studyTools']
+          : [];
+        const preserveDomains = Array.from(
+          new Set<SettingsDomain>([devicePreserved, ...inFlightDomains])
+        );
+        const preserveSet = new Set(preserveDomains);
+
         if (!pol || pol.mode === 'everything') {
-          await setMeta('settings', { ...remoteNorm, ...devicePreserved });
+          await setMeta(
+            'settings',
+            mergeUserSettingsByDomain(localCur, remoteNorm, { preserveDomains })
+          );
         } else if (pol.mode === 'theme_only') {
-          await setMeta('settings', {
-            ...localCur,
-            themeName: remoteNorm.themeName,
-            themeMode: remoteNorm.themeMode,
-            customThemes: remoteNorm.customThemes,
-          });
+          if (!preserveSet.has('ui')) {
+            await setMeta('settings', {
+              ...localCur,
+              themeName: remoteNorm.themeName,
+              themeMode: remoteNorm.themeMode,
+              customThemes: remoteNorm.customThemes,
+            });
+          }
         } else if (pol.mode === 'games_only') {
-          await setMeta('settings', {
-            ...localCur,
-            gamification: remoteNorm.gamification,
-          });
+          await setMeta(
+            'settings',
+            mergeUserSettingsByDomain(localCur, remoteNorm, {
+              preserveDomains,
+              allowedIncomingDomains: ['gamification'],
+            })
+          );
         } else {
-          await setMeta('settings', {
-            ...localCur,
-            ...(pol.syncTheme
-              ? {
-                  themeName: remoteNorm.themeName,
-                  themeMode: remoteNorm.themeMode,
-                  customThemes: remoteNorm.customThemes,
-                }
-              : {}),
-            ...(pol.syncProfile ? { userName: remoteNorm.userName, profile: remoteNorm.profile } : {}),
-            ...(pol.syncGames ? { gamification: remoteNorm.gamification } : {}),
-            ...(pol.syncTools ? { studyTools: remoteNorm.studyTools } : {}),
-            ...(pol.syncAssets
-              ? { wallpaperDark: remoteNorm.wallpaperDark, wallpaperLight: remoteNorm.wallpaperLight }
-              : {}),
-            ...(pol.syncBento ? { bentoWidgets: remoteNorm.bentoWidgets } : {}),
+          const allowedCustomDomains: SettingsDomain[] = [];
+          if (pol.syncProfile) allowedCustomDomains.push('profile');
+          if (pol.syncGames) allowedCustomDomains.push('gamification');
+          if (pol.syncTools) allowedCustomDomains.push('studyTools');
+          let mergedCustom = mergeUserSettingsByDomain(localCur, remoteNorm, {
+            preserveDomains,
+            allowedIncomingDomains: allowedCustomDomains,
           });
+          if (!preserveSet.has('ui')) {
+            mergedCustom = {
+              ...mergedCustom,
+              ...(pol.syncTheme
+                ? {
+                    themeName: remoteNorm.themeName,
+                    themeMode: remoteNorm.themeMode,
+                    customThemes: remoteNorm.customThemes,
+                  }
+                : {}),
+              ...(pol.syncAssets
+                ? {
+                    wallpaperDark: remoteNorm.wallpaperDark,
+                    wallpaperLight: remoteNorm.wallpaperLight,
+                  }
+                : {}),
+              ...(pol.syncBento ? { bentoWidgets: remoteNorm.bentoWidgets } : {}),
+            };
+          }
+          await setMeta('settings', mergedCustom);
         }
       }
 

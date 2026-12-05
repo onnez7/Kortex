@@ -835,6 +835,16 @@ export interface DownloadArtifactItem {
   downloadUrl: string;
 }
 
+export type SettingsDomain =
+  | 'ui'
+  | 'profile'
+  | 'gamification'
+  | 'studyTools'
+  | 'mobile'
+  | 'desktop';
+
+export type SettingsSectionTimestamps = Partial<Record<SettingsDomain, number>>;
+
 export interface UserSettings {
   appName: string;
   userName: string;
@@ -875,6 +885,7 @@ export interface UserSettings {
   galleryAssets?: GalleryAssetItem[];
   mobileSettings?: MobileAppSettings;
   desktopSettings?: DesktopAppSettings;
+  sectionUpdatedAt?: SettingsSectionTimestamps;
   updatedAt: number;
   usn: number;
 }

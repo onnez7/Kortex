@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Copy, Plus, Sliders, Sparkles, Trash2, X } from 'lucide-react';
+import { Copy, Sliders, Sparkles, Trash2, X } from 'lucide-react';
 import {
   createDefaultDeckConfig,
   simulateFsrsWorkload,

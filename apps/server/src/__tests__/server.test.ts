@@ -1190,3 +1190,125 @@ test('Anti-Bot Rate Limiter blocks brute-force auth spam with HTTP 429', async (
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('P2: Fastify JSON Schema validation & Server domain-level settings merge during /api/sync', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kortex-p2-test-'));
+  const { app, db } = await createServer({ dataDir: tempDir, logger: false });
+  try {
+    const reg = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: { username: 'p2_tester', password: 'password123' },
+    });
+    assert.equal(reg.statusCode, 200);
+    const { token } = reg.json() as { token: string };
+    const headers = { authorization: `Bearer ${token}` };
+
+    // 1. JSON Schema rejects invalid rating on /api/reviews with 400
+    const badReview = await app.inject({
+      method: 'POST',
+      url: '/api/reviews',
+      headers,
+      payload: { cardId: 'c1', rating: 9 },
+    });
+    assert.equal(badReview.statusCode, 400);
+    assert.ok((badReview.json() as { error?: string }).error);
+
+    // 2. JSON Schema rejects empty deck name on /api/decks with 400
+    const badDeck = await app.inject({
+      method: 'POST',
+      url: '/api/decks',
+      headers,
+      payload: { name: '' },
+    });
+    assert.equal(badDeck.statusCode, 400);
+    assert.ok((badDeck.json() as { error?: string }).error);
+
+    // 3. Anti-bot honeypot on /api/auth/login still returns 403
+    const botLogin = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: 'p2_tester', password: 'password123', botTrap: 'filled-by-bot' },
+    });
+    assert.equal(botLogin.statusCode, 403);
+
+    // 4. Domain-level settings merge on /api/sync preserves UI from Device A + Gamification from Device B
+    const boot = await app.inject({ method: 'GET', url: '/api/bootstrap', headers });
+    const baseSettings = (boot.json() as { settings: Record<string, unknown> }).settings;
+    const t0 = Date.now() + 10_000;
+
+    const pushDeviceA = await app.inject({
+      method: 'POST',
+      url: '/api/sync',
+      headers,
+      payload: {
+        clientId: 'pc-a',
+        lastSyncUsn: 0,
+        changes: {
+          decks: [],
+          notetypes: [],
+          notes: [],
+          cards: [],
+          revlogs: [],
+          hashiNotes: [],
+          settings: {
+            ...baseSettings,
+            themeName: 'Nord',
+            sectionUpdatedAt: { ui: t0 + 5000, gamification: t0 + 1000 },
+            updatedAt: t0 + 5000,
+          },
+        },
+      },
+    });
+    assert.equal(pushDeviceA.statusCode, 200);
+
+    const pushDeviceB = await app.inject({
+      method: 'POST',
+      url: '/api/sync',
+      headers,
+      payload: {
+        clientId: 'mobile-b',
+        lastSyncUsn: 0,
+        changes: {
+          decks: [],
+          notetypes: [],
+          notes: [],
+          cards: [],
+          revlogs: [],
+          hashiNotes: [],
+          settings: {
+            ...baseSettings,
+            themeName: 'Kortex',
+            gamification: {
+              ...(baseSettings.gamification as Record<string, unknown>),
+              nookXp: 500,
+              nookLevel: 3,
+              achievementsEarned: ['first_review'],
+            },
+            sectionUpdatedAt: { ui: t0 + 1000, gamification: t0 + 6000 },
+            updatedAt: t0 + 6000,
+          },
+        },
+      },
+    });
+    assert.equal(pushDeviceB.statusCode, 200);
+
+    const bootAfter = await app.inject({ method: 'GET', url: '/api/bootstrap', headers });
+    assert.equal(bootAfter.statusCode, 200);
+    const mergedSettings = (
+      bootAfter.json() as {
+        settings: {
+          themeName: string;
+          gamification: { nookXp: number; achievementsEarned: string[] };
+        };
+      }
+    ).settings;
+    assert.equal(mergedSettings.themeName, 'Nord');
+    assert.ok(mergedSettings.gamification.nookXp >= 500);
+    assert.ok(mergedSettings.gamification.achievementsEarned.includes('first_review'));
+  } finally {
+    await app.close();
+    db.db.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

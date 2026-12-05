@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Command, Play, Plus, Search, Settings, Sparkles, X } from 'lucide-react';
+import { Command, X } from 'lucide-react';
 import type { Deck } from '@kortex/shared';
 
 interface CommandPaletteModalProps {

@@ -87,7 +87,7 @@ export const HeatmapWidget: React.FC<HeatmapWidgetProps> = ({
 
     const cols: Array<Array<{ date: string; inYear: boolean; count: number; durationMs: number } | null>> = [];
     const monthColStart: Array<{ monthIdx: number; colIdx: number }> = [];
-    let seenMonths = new Set<number>();
+    const seenMonths = new Set<number>();
 
     const cursor = new Date(jan1);
     cursor.setDate(cursor.getDate() - startPad);

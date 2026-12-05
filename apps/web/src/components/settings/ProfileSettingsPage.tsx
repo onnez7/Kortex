@@ -196,6 +196,9 @@ const ProfilePreviewCard: React.FC<{
                 </span>
                 <button
                   type="button"
+                  role="switch"
+                  aria-checked={p.dynamicMode !== false}
+                  aria-label="Modo dinâmico do perfil"
                   onClick={() =>
                     onCommit({
                       ...settings,
@@ -1008,9 +1011,11 @@ export const ProfileSettingsPage: React.FC<{
                     <span className="text-[12.5px] font-medium">{sec.label}</span>
                     <button
                       type="button"
+                      role="switch"
+                      aria-checked={enabled}
+                      aria-label={`Mostrar seção ${sec.label}`}
                       onClick={() => toggleDrawerSection(sec.id)}
                       className={`osw-sq-switch shrink-0 ${enabled ? 'is-on' : ''}`}
-                      aria-pressed={enabled}
                     />
                   </div>
                 );
@@ -1060,6 +1065,9 @@ export const ProfileSettingsPage: React.FC<{
               <span className="font-medium">Modo dinâmico</span>
               <button
                 type="button"
+                role="switch"
+                aria-checked={p.drawerBgDynamic !== false}
+                aria-label="Modo dinâmico do fundo do perfil"
                 onClick={() =>
                   onCommit({
                     ...settings,
