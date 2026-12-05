@@ -56,7 +56,7 @@ test('Server E2E: Auth, FSRS Review, Delta Sync, Legacy .apkg Roundtrip & Modern
     assert.equal(revBody.stats.studiedToday, 1);
     assert.equal(revBody.stats.currentStreakDays, 1);
 
-    // 5. Export Collection to `.apkg` and re-import into a second user (Legacy format roundtrip)
+    // 5. Export Collection to `.apkg` via streaming and re-import into a second user (Legacy format roundtrip)
     const exportRes = await app.inject({
       method: 'GET',
       url: '/api/apkg/export',
@@ -65,6 +65,7 @@ test('Server E2E: Auth, FSRS Review, Delta Sync, Legacy .apkg Roundtrip & Modern
     assert.equal(exportRes.statusCode, 200);
     const exportedApkgBuf = exportRes.rawPayload;
     assert.ok(exportedApkgBuf.length > 200);
+    assert.equal(Number(exportRes.headers['content-length']), exportedApkgBuf.length);
 
     const regRes = await app.inject({
       method: 'POST',
@@ -442,6 +443,18 @@ test('Server E2E: Auth, FSRS Review, Delta Sync, Legacy .apkg Roundtrip & Modern
       payload: { cardId: u2Boot.cards[0].id, rating: 4, durationMs: 2500 },
     });
 
+    const silentRegRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: { username: 'silent_observer', password: 'secretpassword' },
+    });
+    assert.equal(silentRegRes.statusCode, 200);
+    const silentUserId = (silentRegRes.json() as { user: { id: string } }).user.id;
+    const silentBefore = db.db
+      .prepare('SELECT COUNT(*) AS cnt FROM social_profiles WHERE user_id = ?')
+      .get(silentUserId) as { cnt: number };
+    assert.equal(silentBefore.cnt, 0);
+
     const pubSearch = await app.inject({
       method: 'GET',
       url: '/api/social/search?q=amigo_anki',
@@ -451,6 +464,12 @@ test('Server E2E: Auth, FSRS Review, Delta Sync, Legacy .apkg Roundtrip & Modern
     const foundFriend = (pubSearch.json() as { users: Array<{ userId: string; handle: string }> })
       .users[0];
     assert.equal(foundFriend.handle, 'amigo_anki');
+
+    // GET /api/social/search MUST stay read-only and never auto-insert social_profiles rows
+    const silentAfter = db.db
+      .prepare('SELECT COUNT(*) AS cnt FROM social_profiles WHERE user_id = ?')
+      .get(silentUserId) as { cnt: number };
+    assert.equal(silentAfter.cnt, 0);
 
     const followRes = await app.inject({
       method: 'POST',
@@ -746,16 +765,127 @@ test('Server E2E: Auth, FSRS Review, Delta Sync, Legacy .apkg Roundtrip & Modern
     assert.equal(createdShare.cardCount, 1);
     assert.equal(createdShare.mediaCount, 1);
 
-    // Public unauthenticated preview must work for WebAuthGate
+    // Public unauthenticated preview must work for WebAuthGate + return public Cache-Control
     const publicPreview = await app.inject({
       method: 'GET',
       url: `/api/shares/${createdShare.code}`,
     });
     assert.equal(publicPreview.statusCode, 200);
+    assert.equal(publicPreview.headers['cache-control'], 'public, max-age=30');
     assert.equal(
-      (publicPreview.json() as { share: { title: string } }).share.title,
+      (publicPreview.json() as { share: { title: string; cardCount: number } }).share.title,
       'Aula 01 — Verbo To Be'
     );
+
+    // Syncing a new card to the shared deck MUST invalidate cached summary via ownerUsn!
+    const cacheInvalidationPush = await app.inject({
+      method: 'POST',
+      url: '/api/sync',
+      headers: authHeaders,
+      payload: {
+        lastSyncUsn: 0,
+        changes: {
+          decks: [],
+          notetypes: [],
+          notes: [
+            {
+              id: 'note-mv-aula1-02',
+              guid: 'guid-mv-aula1-02',
+              notetypeId: 'basic',
+              fields: ['You are welcome', 'De nada'],
+              tags: ['mairo', 'aula-01'],
+              deleted: false,
+              updatedAt: Date.now(),
+              usn: 0,
+            },
+          ],
+          cards: [
+            {
+              id: 'card-mv-aula1-02',
+              noteId: 'note-mv-aula1-02',
+              deckId: lesson1Id,
+              ord: 0,
+              state: 0,
+              due: Date.now(),
+              stability: 0,
+              difficulty: 0,
+              elapsedDays: 0,
+              scheduledDays: 0,
+              reps: 0,
+              lapses: 0,
+              flags: 0,
+              suspended: false,
+              buried: false,
+              deleted: false,
+              updatedAt: Date.now(),
+              usn: 0,
+            },
+          ],
+          revlogs: [],
+          hashiNotes: [],
+        },
+      },
+    });
+    assert.equal(cacheInvalidationPush.statusCode, 200);
+    const previewAfterSync = await app.inject({
+      method: 'GET',
+      url: `/api/shares/${createdShare.code}`,
+    });
+    assert.equal(previewAfterSync.statusCode, 200);
+    assert.equal(
+      (previewAfterSync.json() as { share: { cardCount: number } }).share.cardCount,
+      2
+    );
+
+    // Soft-delete the extra card so downstream assertions stay consistent
+    await app.inject({
+      method: 'POST',
+      url: '/api/sync',
+      headers: authHeaders,
+      payload: {
+        lastSyncUsn: 0,
+        changes: {
+          decks: [],
+          notetypes: [],
+          notes: [
+            {
+              id: 'note-mv-aula1-02',
+              guid: 'guid-mv-aula1-02',
+              notetypeId: 'basic',
+              fields: ['You are welcome', 'De nada'],
+              tags: ['mairo', 'aula-01'],
+              deleted: true,
+              updatedAt: Date.now() + 10,
+              usn: 0,
+            },
+          ],
+          cards: [
+            {
+              id: 'card-mv-aula1-02',
+              noteId: 'note-mv-aula1-02',
+              deckId: lesson1Id,
+              ord: 0,
+              state: 0,
+              due: Date.now(),
+              stability: 0,
+              difficulty: 0,
+              elapsedDays: 0,
+              scheduledDays: 0,
+              reps: 0,
+              lapses: 0,
+              flags: 0,
+              suspended: false,
+              buried: false,
+              deleted: true,
+              updatedAt: Date.now() + 10,
+              usn: 0,
+            },
+          ],
+          revlogs: [],
+          hashiNotes: [],
+        },
+      },
+    });
 
     // Second user (student) imports the shared deck
     const studentImport = await app.inject({

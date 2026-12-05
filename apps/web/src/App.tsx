@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pencil, X } from 'lucide-react';
 import {
   buildAnkiStudyQueue,
@@ -73,6 +73,7 @@ import {
   batchBrowserCardsActionLocal,
   cleanupEmptyCardsLocal,
   clearLocalSessionData,
+  createLocalPreSyncBackup,
   createOrRebuildFilteredDeckLocal,
   deleteLocalDeck,
   deleteLocalDeckConfig,
@@ -103,13 +104,37 @@ import {
   resolveMediaUrl,
 } from './lib/apiClient.js';
 import {
+  consumeDesktopPendingOpenFiles,
   extractShareCodeFromUrlString,
+  getAppPlatform,
   getNetworkStatus,
   hideNativeSplash,
+  invokeTauriCommand,
   isTouchMobileViewport,
+  listenTauriEvent,
   registerNativeLifecycle,
+  syncDesktopSettingsToNative,
   syncNativeStatusBar,
 } from './lib/nativeBridge.js';
+
+function matchesKeyShortcut(e: KeyboardEvent, shortcutStr?: string): boolean {
+  const raw = (shortcutStr || '').trim();
+  if (!raw) return false;
+  const parts = raw
+    .split('+')
+    .map((p) => p.trim().toLowerCase())
+    .filter(Boolean);
+  if (parts.length === 0) return false;
+  const keyToken = parts[parts.length - 1];
+  const wantCtrl = parts.includes('ctrl') || parts.includes('control') || parts.includes('cmdorctrl');
+  const wantShift = parts.includes('shift');
+  const wantAlt = parts.includes('alt');
+  const wantMeta = parts.includes('meta') || parts.includes('cmd') || parts.includes('super');
+  if (e.ctrlKey !== wantCtrl || e.shiftKey !== wantShift || e.altKey !== wantAlt || e.metaKey !== wantMeta) {
+    return false;
+  }
+  return e.key.toLowerCase() === keyToken;
+}
 
 function extractShareCodeFromLocation(): string | null {
   if (typeof window === 'undefined') return null;
@@ -179,6 +204,7 @@ export const App: React.FC = () => {
   const [iconPickerDeck, setIconPickerDeck] = useState<Deck | null>(null);
   const [shareDeckTarget, setShareDeckTarget] = useState<Deck | null>(null);
   const [pendingDeleteDeck, setPendingDeleteDeck] = useState<Deck | null>(null);
+  const [pendingDesktopApkgFile, setPendingDesktopApkgFile] = useState<File | null>(null);
   const [incomingShareCode, setIncomingShareCode] = useState<string | null>(() =>
     extractShareCodeFromLocation()
   );
@@ -246,6 +272,9 @@ export const App: React.FC = () => {
     };
   }, [incomingShareCode]);
 
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
   const handleSync = useCallback(
     async (forceFull = false) => {
       if (!getAuthToken()) {
@@ -254,6 +283,9 @@ export const App: React.FC = () => {
       }
       setIsSyncing(true);
       try {
+        if (forceFull && settingsRef.current.desktopSettings?.localBackupBeforeSync) {
+          await createLocalPreSyncBackup().catch(() => undefined);
+        }
         await performDeltaSync(forceFull);
         await refreshFromLocal();
       } catch (err) {
@@ -307,16 +339,81 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('online', onOnline);
   }, [handleSync]);
 
-  // Global Command Palette shortcut (Ctrl+K / Cmd+K)
+  // Global Command Palette shortcut (Ctrl+K / Cmd+K) & Desktop Quick Add shortcut
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCmdPaletteOpen((v) => !v);
+        return;
+      }
+      const quickShortcut =
+        settings.desktopSettings?.globalQuickAddShortcut || 'Ctrl+Shift+A';
+      if (matchesKeyShortcut(e, quickShortcut)) {
+        e.preventDefault();
+        setEditingNote(null);
+        setEditorOpen(true);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  }, [settings.desktopSettings?.globalQuickAddShortcut]);
+
+  // Desktop (Tauri v2) native settings sync, auto-sync on launch/close & .apkg open args
+  const desktopAutoSyncRanRef = useRef(false);
+  useEffect(() => {
+    void syncDesktopSettingsToNative(settings.desktopSettings);
+  }, [settings.desktopSettings]);
+
+  useEffect(() => {
+    if (loading || getAppPlatform() !== 'desktop') return;
+    if (!desktopAutoSyncRanRef.current) {
+      desktopAutoSyncRanRef.current = true;
+      if (settings.desktopSettings?.autoSyncOnLaunch && getAuthToken()) {
+        void handleSync(false);
+      }
+      void consumeDesktopPendingOpenFiles().then((files) => {
+        if (files.length > 0) {
+          const first = files[0];
+          const copy = new Uint8Array(first.bytes.byteLength);
+          copy.set(first.bytes);
+          const fileObj = new File([copy.buffer], first.name, {
+            type: 'application/octet-stream',
+          });
+          setPendingDesktopApkgFile(fileObj);
+          setApkgOpen(true);
+        }
+      });
+    }
+  }, [loading, settings.desktopSettings?.autoSyncOnLaunch, handleSync]);
+
+  useEffect(() => {
+    if (getAppPlatform() !== 'desktop') return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void listenTauriEvent('kortex://before-close', () => {
+      void (async () => {
+        try {
+          if (getAuthToken() && (await getDirtyCount()) > 0) {
+            await Promise.race([
+              performDeltaSync(false),
+              new Promise((r) => setTimeout(r, 4000)),
+            ]);
+          }
+        } catch {
+          // Always allow exit even if sync fails
+        } finally {
+          await invokeTauriCommand('confirm_app_exit');
+        }
+      })();
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, []);
 
   const isDark = useMemo(() => {
@@ -348,133 +445,128 @@ export const App: React.FC = () => {
     if (!loading) void hideNativeSplash();
   }, [loading]);
 
-  // Native Mobile/Desktop lifecycle: Deep links (/share/... or omusubi://share/...), Android Back button & Auto-Sync
+  // Native Mobile/Desktop lifecycle: Deep links (/share/... or kortex://share/...), Android Back button & Auto-Sync
+  const nativeHandlersRef = useRef<{
+    onDeepLink: (rawUrl: string) => void;
+    onBackButton: () => boolean;
+    onResume: () => void;
+    onPause: () => void;
+  } | null>(null);
+
+  nativeHandlersRef.current = {
+    onDeepLink: (rawUrl) => {
+      const code = extractShareCodeFromUrlString(rawUrl);
+      if (code) {
+        setIsDownloadsPage(false);
+        setIncomingShareCode(code);
+      }
+    },
+    onBackButton: () => {
+      if (pendingDeleteDeck) {
+        setPendingDeleteDeck(null);
+        return true;
+      }
+      if (cmdPaletteOpen) {
+        setCmdPaletteOpen(false);
+        return true;
+      }
+      if (settingsOpen) {
+        setSettingsOpen(false);
+        return true;
+      }
+      if (editorOpen) {
+        setEditorOpen(false);
+        return true;
+      }
+      if (notetypeMgrOpen) {
+        setNotetypeMgrOpen(false);
+        return true;
+      }
+      if (deckOptionsTarget !== undefined) {
+        setDeckOptionsTarget(undefined);
+        return true;
+      }
+      if (customStudyTarget !== undefined) {
+        setCustomStudyTarget(undefined);
+        return true;
+      }
+      if (shareDeckTarget) {
+        setShareDeckTarget(null);
+        return true;
+      }
+      if (incomingShareCode) {
+        setIncomingShareCode(null);
+        return true;
+      }
+      if (apkgOpen) {
+        setApkgOpen(false);
+        return true;
+      }
+      if (authOpen) {
+        setAuthOpen(false);
+        return true;
+      }
+      if (cardInfoTarget) {
+        setCardInfoTarget(null);
+        return true;
+      }
+      if (iconPickerDeck) {
+        setIconPickerDeck(null);
+        return true;
+      }
+      if (renameDeckTarget) {
+        setRenameDeckTarget(null);
+        return true;
+      }
+      if (deckDialogParent !== null) {
+        setDeckDialogParent(null);
+        return true;
+      }
+      if (studyDeckId !== undefined || virtualStudyCardIds !== null) {
+        setStudyDeckId(undefined);
+        setVirtualStudyCardIds(null);
+        setForceClassicReviewer(false);
+        void refreshFromLocal();
+        return true;
+      }
+      if (activeTab !== 'dashboard') {
+        setActiveTab('dashboard');
+        return true;
+      }
+      if (selectedDeckId) {
+        setSelectedDeckId(null);
+        return true;
+      }
+      return false;
+    },
+    onResume: () => {
+      const mob = settings.mobileSettings;
+      if (!getAuthToken() || mob?.autoSyncOnOpen === false) return;
+      void getNetworkStatus().then((net) => {
+        if (!net.connected) return;
+        if (mob?.syncWifiOnly && !net.isWifi) return;
+        void handleSync(false);
+      });
+    },
+    onPause: () => {
+      const mob = settings.mobileSettings;
+      if (!getAuthToken() || mob?.autoSyncOnBackground === false) return;
+      void getNetworkStatus().then((net) => {
+        if (!net.connected) return;
+        if (mob?.syncWifiOnly && !net.isWifi) return;
+        void handleSync(false);
+      });
+    },
+  };
+
   useEffect(() => {
-    const cleanup = registerNativeLifecycle({
-      onDeepLink: (rawUrl) => {
-        const code = extractShareCodeFromUrlString(rawUrl);
-        if (code) {
-          setIsDownloadsPage(false);
-          setIncomingShareCode(code);
-        }
-      },
-      onBackButton: () => {
-        if (cmdPaletteOpen) {
-          setCmdPaletteOpen(false);
-          return true;
-        }
-        if (settingsOpen) {
-          setSettingsOpen(false);
-          return true;
-        }
-        if (editorOpen) {
-          setEditorOpen(false);
-          return true;
-        }
-        if (notetypeMgrOpen) {
-          setNotetypeMgrOpen(false);
-          return true;
-        }
-        if (deckOptionsTarget !== undefined) {
-          setDeckOptionsTarget(undefined);
-          return true;
-        }
-        if (customStudyTarget !== undefined) {
-          setCustomStudyTarget(undefined);
-          return true;
-        }
-        if (shareDeckTarget) {
-          setShareDeckTarget(null);
-          return true;
-        }
-        if (incomingShareCode) {
-          setIncomingShareCode(null);
-          return true;
-        }
-        if (apkgOpen) {
-          setApkgOpen(false);
-          return true;
-        }
-        if (authOpen) {
-          setAuthOpen(false);
-          return true;
-        }
-        if (cardInfoTarget) {
-          setCardInfoTarget(null);
-          return true;
-        }
-        if (iconPickerDeck) {
-          setIconPickerDeck(null);
-          return true;
-        }
-        if (renameDeckTarget) {
-          setRenameDeckTarget(null);
-          return true;
-        }
-        if (deckDialogParent !== null) {
-          setDeckDialogParent(null);
-          return true;
-        }
-        if (studyDeckId !== undefined || virtualStudyCardIds !== null) {
-          setStudyDeckId(undefined);
-          setVirtualStudyCardIds(null);
-          setForceClassicReviewer(false);
-          void refreshFromLocal();
-          return true;
-        }
-        if (activeTab !== 'dashboard') {
-          setActiveTab('dashboard');
-          return true;
-        }
-        if (selectedDeckId) {
-          setSelectedDeckId(null);
-          return true;
-        }
-        return false;
-      },
-      onResume: () => {
-        const mob = settings.mobileSettings;
-        if (!getAuthToken() || mob?.autoSyncOnOpen === false) return;
-        void getNetworkStatus().then((net) => {
-          if (!net.connected) return;
-          if (mob?.syncWifiOnly && !net.isWifi) return;
-          void handleSync(false);
-        });
-      },
-      onPause: () => {
-        const mob = settings.mobileSettings;
-        if (!getAuthToken() || mob?.autoSyncOnBackground === false) return;
-        void getNetworkStatus().then((net) => {
-          if (!net.connected) return;
-          if (mob?.syncWifiOnly && !net.isWifi) return;
-          void handleSync(false);
-        });
-      },
+    return registerNativeLifecycle({
+      onDeepLink: (rawUrl) => nativeHandlersRef.current?.onDeepLink(rawUrl),
+      onBackButton: () => nativeHandlersRef.current?.onBackButton() ?? false,
+      onResume: () => nativeHandlersRef.current?.onResume(),
+      onPause: () => nativeHandlersRef.current?.onPause(),
     });
-    return cleanup;
-  }, [
-    activeTab,
-    apkgOpen,
-    authOpen,
-    cardInfoTarget,
-    cmdPaletteOpen,
-    customStudyTarget,
-    deckDialogParent,
-    deckOptionsTarget,
-    editorOpen,
-    handleSync,
-    iconPickerDeck,
-    incomingShareCode,
-    notetypeMgrOpen,
-    refreshFromLocal,
-    renameDeckTarget,
-    selectedDeckId,
-    settings.mobileSettings,
-    settingsOpen,
-    shareDeckTarget,
-    studyDeckId,
-    virtualStudyCardIds,
-  ]);
+  }, []);
 
   // Register custom uploaded Gallery Fonts (@font-face) globally
   useEffect(() => {
@@ -1506,6 +1598,8 @@ export const App: React.FC = () => {
         onClose={() => setApkgOpen(false)}
         decks={decks}
         notetypes={notetypes}
+        pendingDesktopFile={pendingDesktopApkgFile}
+        onClearPendingDesktopFile={() => setPendingDesktopApkgFile(null)}
         onBeforeImport={async () => {
           if (getAuthToken()) await handleSync(false);
         }}

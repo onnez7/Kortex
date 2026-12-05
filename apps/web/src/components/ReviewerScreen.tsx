@@ -36,6 +36,10 @@ import {
   type UserSettings,
 } from '@kortex/shared';
 import { getMediaBaseUrl, resolveMediaUrl } from '../lib/apiClient.js';
+import {
+  hydrateContainerOfflineMedia,
+  resolveOfflineAwareMediaUrl,
+} from '../lib/offlineMediaCache.js';
 import { sanitizeCardCss, sanitizeCardHtml } from '../lib/sanitizeHtml.js';
 import { playPomodoroChime, setAmbientSoundscape } from '../lib/soundEngine.js';
 
@@ -424,6 +428,11 @@ const ShadowCardCanvas: React.FC<{
           stage?.classList.toggle('omusubi-io-masks-hidden');
         };
       });
+
+    const cleanupOfflineMedia = hydrateContainerOfflineMedia(shadow);
+    return () => {
+      cleanupOfflineMedia();
+    };
   }, [html, css, cardScalePct, isDark, preserveOriginalCss, hideInlineAudioButtons]);
 
   const diffSegments = useMemo(() => {
@@ -546,6 +555,8 @@ export const ReviewerScreen: React.FC<ReviewerScreenProps> = ({
 
   // Singleton Audio controller + synchronous card-transition reset (prevents double audio on card start!)
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
+  const activeAudioRevokeRef = useRef<(() => void) | null>(null);
+  const audioRequestSeqRef = useRef(0);
   const lastAutoPlayedSideRef = useRef<string>('');
   const isGradingRef = useRef(false);
   const voiceBlobUrlRef = useRef<string | null>(null);
@@ -619,9 +630,14 @@ export const ReviewerScreen: React.FC<ReviewerScreenProps> = ({
 
   useEffect(() => {
     return () => {
+      audioRequestSeqRef.current += 1;
       if (activeAudioRef.current) {
         activeAudioRef.current.pause();
         activeAudioRef.current = null;
+      }
+      if (activeAudioRevokeRef.current) {
+        activeAudioRevokeRef.current();
+        activeAudioRevokeRef.current = null;
       }
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
@@ -705,10 +721,15 @@ export const ReviewerScreen: React.FC<ReviewerScreenProps> = ({
   const [activeAudioClipIdx, setActiveAudioClipIdx] = useState(0);
 
   const stopActiveAudio = useCallback(() => {
+    audioRequestSeqRef.current += 1;
     if (activeAudioRef.current) {
       activeAudioRef.current.pause();
       activeAudioRef.current.currentTime = 0;
       activeAudioRef.current = null;
+    }
+    if (activeAudioRevokeRef.current) {
+      activeAudioRevokeRef.current();
+      activeAudioRevokeRef.current = null;
     }
     setIsAudioPlaying(false);
   }, []);
@@ -716,29 +737,48 @@ export const ReviewerScreen: React.FC<ReviewerScreenProps> = ({
   const playSingleAudioUrl = useCallback(
     (url: string, onEnd?: () => void, onError?: () => void) => {
       if (!url) return;
+      const reqSeq = ++audioRequestSeqRef.current;
       if (activeAudioRef.current) {
         activeAudioRef.current.pause();
         activeAudioRef.current.currentTime = 0;
       }
-      const audio = new Audio(url);
-      audio.playbackRate = audioSpeed;
-      activeAudioRef.current = audio;
-      setIsAudioPlaying(true);
-      audio.onended = () => {
-        setIsAudioPlaying(false);
-        onEnd?.();
-      };
-      audio.onerror = () => {
-        setIsAudioPlaying(false);
-        onError?.();
-        showNotification(
-          'Não foi possível reproduzir o áudio. Se veio do AnkiWeb, clique em "Baixar do AnkiWeb" em Configurações → Sincronizar.'
-        );
-      };
-      void audio.play().catch(() => {
-        setIsAudioPlaying(false);
-        onError?.();
-      });
+      if (activeAudioRevokeRef.current) {
+        activeAudioRevokeRef.current();
+        activeAudioRevokeRef.current = null;
+      }
+      void resolveOfflineAwareMediaUrl(url)
+        .then((resolved) => {
+          if (reqSeq !== audioRequestSeqRef.current || !resolved.url) {
+            resolved.revoke?.();
+            return;
+          }
+          activeAudioRevokeRef.current = resolved.revoke || null;
+          const audio = new Audio(resolved.url);
+          audio.playbackRate = audioSpeed;
+          activeAudioRef.current = audio;
+          setIsAudioPlaying(true);
+          audio.onended = () => {
+            setIsAudioPlaying(false);
+            onEnd?.();
+          };
+          audio.onerror = () => {
+            setIsAudioPlaying(false);
+            onError?.();
+            showNotification(
+              'Não foi possível reproduzir o áudio. Se veio do AnkiWeb, clique em "Baixar do AnkiWeb" em Configurações → Sincronizar.'
+            );
+          };
+          void audio.play().catch(() => {
+            setIsAudioPlaying(false);
+            onError?.();
+          });
+        })
+        .catch(() => {
+          if (reqSeq === audioRequestSeqRef.current) {
+            setIsAudioPlaying(false);
+            onError?.();
+          }
+        });
     },
     [audioSpeed, showNotification]
   );

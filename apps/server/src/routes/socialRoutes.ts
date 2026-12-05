@@ -2,13 +2,15 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
-import type {
-  FriendStreakEntry,
-  SocialLeaderboardEntry,
-  SocialLeagueTier,
-  SocialNudgeEntry,
-  SocialOverviewResponse,
-  SocialProfileSummary,
+import {
+  getStartOfStudyDayMs,
+  type FriendStreakEntry,
+  type HeatmapDay,
+  type SocialLeaderboardEntry,
+  type SocialLeagueTier,
+  type SocialNudgeEntry,
+  type SocialOverviewResponse,
+  type SocialProfileSummary,
 } from '@kortex/shared';
 import { sanitizeMediaFilename, type OmusubiDatabase } from '../db.js';
 import { requireAuth } from '../auth.js';
@@ -69,6 +71,22 @@ function guessImageMime(filename: string): string {
   return 'image/jpeg';
 }
 
+function shiftLocalDayMs(studyDayStartMs: number, deltaDays: number): number {
+  const d = new Date(studyDayStartMs);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + deltaDays, d.getHours(), 0, 0, 0).getTime();
+}
+
+interface CompactSocialMetrics {
+  days: Set<string>;
+  weeklyXp: number;
+  totalReviews: number;
+  currentStreakDays: number;
+  longestStreakDays: number;
+  trueRetentionPct: number;
+  matureCards: number;
+  heatmap90d: HeatmapDay[];
+}
+
 export async function registerSocialRoutes(
   app: FastifyInstance,
   db: OmusubiDatabase
@@ -100,20 +118,144 @@ export async function registerSocialRoutes(
     return { user_id: userId, handle: candidate, bio: settings.profile?.bio || '', is_public: 0 };
   };
 
-  const getStudyDaySetAndWeeklyXp = (userId: string): { days: Set<string>; weeklyXp: number; totalReviews: number } => {
-    const rows = db.db
-      .prepare('SELECT rating, reviewed_at FROM revlog WHERE user_id = ?')
-      .all(userId) as Array<{ rating: number; reviewed_at: number }>;
+  const readSocialRowReadOnly = (userId: string, fallbackUsername: string, fallbackBio = '') => {
+    const existing = db.db
+      .prepare('SELECT user_id, handle, bio, is_public FROM social_profiles WHERE user_id = ?')
+      .get(userId) as
+      | { user_id: string; handle: string; bio: string; is_public: number }
+      | undefined;
+    if (existing) return existing;
+    return {
+      user_id: userId,
+      handle: sanitizeHandle(fallbackUsername || userId, 'aluno'),
+      bio: fallbackBio,
+      is_public: 0,
+    };
+  };
+
+  const computeCompactSocialMetrics = (
+    userId: string,
+    rolloverHour = 4,
+    cache?: Map<string, CompactSocialMetrics>
+  ): CompactSocialMetrics => {
+    const cached = cache?.get(userId);
+    if (cached) return cached;
+
+    const nowMs = Date.now();
+    const startOfToday = getStartOfStudyDayMs(nowMs, rolloverHour);
+    const sevenDaysAgo = nowMs - 7 * 86_400_000;
+
+    const revRows = db.db
+      .prepare(
+        'SELECT rating, reviewed_at, state_before, elapsed_days, scheduled_days_before, duration_ms FROM revlog WHERE user_id = ?'
+      )
+      .all(userId) as Array<{
+      rating: number;
+      reviewed_at: number;
+      state_before: number;
+      elapsed_days: number;
+      scheduled_days_before: number | null;
+      duration_ms: number;
+    }>;
+
+    const matureRow = db.db
+      .prepare(
+        'SELECT COUNT(*) AS cnt FROM cards WHERE user_id = ? AND deleted = 0 AND state = 2 AND scheduled_days >= 21'
+      )
+      .get(userId) as { cnt: number };
+
     const days = new Set<string>();
-    const sevenDaysAgo = Date.now() - 7 * 86_400_000;
+    const dayBuckets = new Map<string, { count: number; durationMs: number }>();
     let weeklyXp = 0;
-    for (const r of rows) {
-      days.add(toDayKey(Number(r.reviewed_at)));
-      if (Number(r.reviewed_at) >= sevenDaysAgo) {
-        weeklyXp += Number(r.rating) >= 3 ? 12 : 6;
+    let matureTotal = 0;
+    let maturePass = 0;
+    let revTotal = 0;
+    let revPass = 0;
+
+    for (const r of revRows) {
+      const reviewedAt = Number(r.reviewed_at);
+      const rating = Number(r.rating);
+      const durationMs = Number(r.duration_ms || 0);
+      const dayKey = toDayKey(getStartOfStudyDayMs(reviewedAt, rolloverHour));
+      days.add(dayKey);
+
+      const bucket = dayBuckets.get(dayKey) || { count: 0, durationMs: 0 };
+      bucket.count += 1;
+      bucket.durationMs += durationMs;
+      dayBuckets.set(dayKey, bucket);
+
+      if (reviewedAt >= sevenDaysAgo) {
+        weeklyXp += rating >= 3 ? 12 : 6;
+      }
+
+      const schedBefore = r.scheduled_days_before !== null && r.scheduled_days_before !== undefined
+        ? Number(r.scheduled_days_before)
+        : null;
+      const isMature =
+        schedBefore !== null
+          ? schedBefore >= 21
+          : Number(r.state_before) === 2 && Number(r.elapsed_days) >= 21;
+
+      if (isMature) {
+        matureTotal += 1;
+        if (rating >= 2) maturePass += 1;
+      }
+      if (Number(r.state_before) === 2) {
+        revTotal += 1;
+        if (rating >= 2) revPass += 1;
       }
     }
-    return { days, weeklyXp, totalReviews: rows.length };
+
+    let longestStreakDays = 0;
+    let running = 0;
+    const heatmap90d: HeatmapDay[] = [];
+    for (let i = 364; i >= 0; i--) {
+      const dayTs = shiftLocalDayMs(startOfToday, -i);
+      const key = toDayKey(dayTs);
+      const bucket = dayBuckets.get(key) || { count: 0, durationMs: 0 };
+      if (i < 90) {
+        heatmap90d.push({ date: key, count: bucket.count, durationMs: bucket.durationMs });
+      }
+      if (bucket.count > 0) {
+        running += 1;
+        if (running > longestStreakDays) longestStreakDays = running;
+      } else if (i > 0) {
+        running = 0;
+      }
+    }
+
+    let currentStreakDays = 0;
+    for (let i = 0; i < 365; i++) {
+      const key = toDayKey(shiftLocalDayMs(startOfToday, -i));
+      const hasCount = (dayBuckets.get(key)?.count || 0) > 0;
+      if (hasCount) {
+        currentStreakDays += 1;
+      } else if (i === 0) {
+        continue;
+      } else {
+        break;
+      }
+    }
+
+    const trueRetentionPct =
+      matureTotal > 0
+        ? Math.round((maturePass / matureTotal) * 100)
+        : revTotal > 0
+          ? Math.round((revPass / revTotal) * 100)
+          : 0;
+
+    const metrics: CompactSocialMetrics = {
+      days,
+      weeklyXp,
+      totalReviews: revRows.length,
+      currentStreakDays,
+      longestStreakDays,
+      trueRetentionPct,
+      matureCards: Number(matureRow?.cnt ?? 0),
+      heatmap90d,
+    };
+    cache?.set(userId, metrics);
+    return metrics;
   };
 
   const computeSharedFriendStreak = (daysA: Set<string>, daysB: Set<string>): number => {
@@ -190,7 +332,18 @@ export async function registerSocialRoutes(
     return fallbackAsset;
   };
 
-  const buildProfileSummary = (targetUserId: string, viewerUserId: string): SocialProfileSummary | null => {
+  const buildProfileSummary = (
+    targetUserId: string,
+    viewerUserId: string,
+    caches?: {
+      metrics?: Map<string, CompactSocialMetrics>;
+      summaries?: Map<string, SocialProfileSummary>;
+      createIfMissing?: boolean;
+    }
+  ): SocialProfileSummary | null => {
+    const cachedSummary = caches?.summaries?.get(targetUserId);
+    if (cachedSummary) return cachedSummary;
+
     const uRow = db.db
       .prepare('SELECT id, username, display_name, avatar_url, created_at FROM users WHERE id = ?')
       .get(targetUserId) as
@@ -204,10 +357,15 @@ export async function registerSocialRoutes(
       | undefined;
     if (!uRow) return null;
 
-    const sRow = ensureSocialRow(targetUserId);
     const settings = db.getSettings(targetUserId);
-    const dash = db.computeDashboardStats(targetUserId);
-    const { days, weeklyXp, totalReviews } = getStudyDaySetAndWeeklyXp(targetUserId);
+    const sRow = caches?.createIfMissing
+      ? ensureSocialRow(targetUserId)
+      : readSocialRowReadOnly(targetUserId, uRow.username, settings.profile?.bio || '');
+    const metrics = computeCompactSocialMetrics(
+      targetUserId,
+      settings.gamification?.dayRolloverHour ?? 4,
+      caches?.metrics
+    );
 
     const followingCount = (
       db.db
@@ -245,10 +403,11 @@ export async function registerSocialRoutes(
       '/assets/kortex/cover.svg'
     );
 
-    const todayKey = toDayKey(Date.now());
-    const heatmap90d = dash.heatmap.slice(-90);
+    const todayKey = toDayKey(
+      getStartOfStudyDayMs(Date.now(), settings.gamification?.dayRolloverHour ?? 4)
+    );
 
-    return {
+    const summary: SocialProfileSummary = {
       userId: targetUserId,
       username: uRow.username,
       handle: sRow.handle,
@@ -264,17 +423,82 @@ export async function registerSocialRoutes(
       isFollowing,
       isMe: targetUserId === viewerUserId,
       stats: {
-        currentStreakDays: dash.currentStreakDays,
-        longestStreakDays: dash.longestStreakDays,
-        studiedToday: days.has(todayKey),
+        currentStreakDays: metrics.currentStreakDays,
+        longestStreakDays: metrics.longestStreakDays,
+        studiedToday: metrics.days.has(todayKey),
         totalXp,
-        weeklyXp,
-        trueRetentionPct: dash.trueRetentionPct,
-        totalReviews,
-        matureCards: dash.maturityBreakdown.matureCards,
+        weeklyXp: metrics.weeklyXp,
+        trueRetentionPct: metrics.trueRetentionPct,
+        totalReviews: metrics.totalReviews,
+        matureCards: metrics.matureCards,
       },
-      heatmap90d,
+      heatmap90d: metrics.heatmap90d,
     };
+    caches?.summaries?.set(targetUserId, summary);
+    return summary;
+  };
+
+  const getLightUserCards = (
+    userIds: string[]
+  ): Map<string, { userId: string; handle: string; displayName: string; avatarUrl: string }> => {
+    const out = new Map<
+      string,
+      { userId: string; handle: string; displayName: string; avatarUrl: string }
+    >();
+    const unique = Array.from(new Set(userIds.filter(Boolean)));
+    if (unique.length === 0) return out;
+
+    for (let i = 0; i < unique.length; i += 400) {
+      const chunk = unique.slice(i, i + 400);
+      const placeholders = chunk.map(() => '?').join(',');
+      const rows = db.db
+        .prepare(
+          `SELECT u.id AS user_id, u.username, u.display_name, u.avatar_url,
+                  sp.handle, us.settings_json, us.updated_at AS settings_updated_at
+           FROM users u
+           LEFT JOIN social_profiles sp ON sp.user_id = u.id
+           LEFT JOIN user_settings us ON us.user_id = u.id
+           WHERE u.id IN (${placeholders})`
+        )
+        .all(...chunk) as Array<{
+        user_id: string;
+        username: string;
+        display_name: string;
+        avatar_url: string;
+        handle: string | null;
+        settings_json: string | null;
+        settings_updated_at: number | null;
+      }>;
+
+      for (const r of rows) {
+        let parsedSettings: { userName?: string; profile?: { avatarUrl?: string }; updatedAt?: number } = {};
+        if (r.settings_json) {
+          try {
+            parsedSettings = JSON.parse(r.settings_json);
+          } catch {
+            // ignore malformed JSON
+          }
+        }
+        const displayName =
+          parsedSettings.userName && parsedSettings.userName !== 'Estudante'
+            ? parsedSettings.userName
+            : r.display_name || r.username;
+        const avatarUrl = resolvePublicSocialMediaUrl(
+          r.user_id,
+          'avatar',
+          parsedSettings.profile?.avatarUrl || r.avatar_url,
+          Number(r.settings_updated_at || parsedSettings.updatedAt || 1),
+          '/assets/kortex/avatar.svg'
+        );
+        out.set(r.user_id, {
+          userId: r.user_id,
+          handle: r.handle || sanitizeHandle(r.username || r.user_id, 'aluno'),
+          displayName,
+          avatarUrl,
+        });
+      }
+    }
+    return out;
   };
 
   // Serve a user's avatar or banner safely to authenticated viewers (fixes cross-user /api/media 404s)
@@ -327,9 +551,15 @@ export async function registerSocialRoutes(
     const user = requireAuth(req, reply);
     if (!user) return;
 
-    const me = buildProfileSummary(user.sub, user.sub)!;
-    const myDaysInfo = getStudyDaySetAndWeeklyXp(user.sub);
-    const todayKey = toDayKey(Date.now());
+    const reqCaches = {
+      metrics: new Map<string, CompactSocialMetrics>(),
+      summaries: new Map<string, SocialProfileSummary>(),
+      createIfMissing: true,
+    };
+
+    const me = buildProfileSummary(user.sub, user.sub, reqCaches)!;
+    const myDaysInfo = computeCompactSocialMetrics(user.sub, 4, reqCaches.metrics);
+    const todayKey = toDayKey(getStartOfStudyDayMs(Date.now(), 4));
 
     const followingRows = db.db
       .prepare('SELECT following_id FROM social_follows WHERE follower_id = ? ORDER BY created_at DESC')
@@ -356,10 +586,13 @@ export async function registerSocialRoutes(
     ];
 
     for (const row of followingRows) {
-      const summary = buildProfileSummary(row.following_id, user.sub);
+      const summary = buildProfileSummary(row.following_id, user.sub, {
+        metrics: reqCaches.metrics,
+        summaries: reqCaches.summaries,
+      });
       if (!summary || !summary.isPublic) continue;
 
-      const fDays = getStudyDaySetAndWeeklyXp(row.following_id);
+      const fDays = computeCompactSocialMetrics(row.following_id, 4, reqCaches.metrics);
       const sharedDays = computeSharedFriendStreak(myDaysInfo.days, fDays.days);
 
       following.push({
@@ -369,7 +602,7 @@ export async function registerSocialRoutes(
         avatarUrl: summary.avatarUrl,
         league: summary.league,
         currentStreakDays: summary.stats.currentStreakDays,
-        studiedToday: fDays.days.has(todayKey),
+        studiedToday: summary.stats.studiedToday,
       });
 
       friendStreaks.push({
@@ -380,7 +613,7 @@ export async function registerSocialRoutes(
         league: summary.league,
         friendStreakDays: sharedDays,
         friendCurrentStreakDays: summary.stats.currentStreakDays,
-        studiedTodayFriend: fDays.days.has(todayKey),
+        studiedTodayFriend: summary.stats.studiedToday,
         studiedTodayMe: myDaysInfo.days.has(todayKey),
         weeklyXp: summary.stats.weeklyXp,
       });
@@ -405,19 +638,6 @@ export async function registerSocialRoutes(
       .sort((a, b) => b.weeklyXp - a.weeklyXp || b.currentStreakDays - a.currentStreakDays)
       .map((item, idx) => ({ ...item, rank: idx + 1 }));
 
-    const followers: SocialOverviewResponse['followers'] = [];
-    for (const row of followerRows) {
-      const summary = buildProfileSummary(row.follower_id, user.sub);
-      if (!summary) continue;
-      followers.push({
-        userId: summary.userId,
-        handle: summary.handle,
-        displayName: summary.displayName,
-        avatarUrl: summary.avatarUrl,
-        isFollowingBack: followingSet.has(summary.userId),
-      });
-    }
-
     const nudgeRows = db.db
       .prepare(
         'SELECT id, from_user_id, kind, message, seen, created_at FROM social_nudges WHERE to_user_id = ? ORDER BY created_at DESC LIMIT 25'
@@ -431,8 +651,27 @@ export async function registerSocialRoutes(
       created_at: number;
     }>;
 
+    // Batch-load lightweight user metadata for followers and nudges in 1 query (avoids N+1 revlog scans)
+    const lightCards = getLightUserCards([
+      ...followerRows.map((r) => r.follower_id),
+      ...nudgeRows.map((n) => n.from_user_id),
+    ]);
+
+    const followers: SocialOverviewResponse['followers'] = [];
+    for (const row of followerRows) {
+      const card = lightCards.get(row.follower_id);
+      if (!card) continue;
+      followers.push({
+        userId: card.userId,
+        handle: card.handle,
+        displayName: card.displayName,
+        avatarUrl: card.avatarUrl,
+        isFollowingBack: followingSet.has(card.userId),
+      });
+    }
+
     const nudges: SocialNudgeEntry[] = nudgeRows.map((n) => {
-      const sender = buildProfileSummary(n.from_user_id, user.sub);
+      const sender = lightCards.get(n.from_user_id);
       return {
         id: n.id,
         fromUserId: n.from_user_id,
@@ -529,34 +768,46 @@ export async function registerSocialRoutes(
       .toLowerCase()
       .replace(/^@+/, '');
 
-    // Ensure all users have a social row so public ones can be discovered
-    const allUserIds = db.db.prepare('SELECT id FROM users').all() as Array<{ id: string }>;
-    for (const u of allUserIds) {
-      ensureSocialRow(u.id);
-    }
+    // Read-only SQL search (never mutates DB or iterates all users in JS)
+    const escapedLike = q.replace(/[\\%_]/g, (m) => `\\${m}`);
+    const likePattern = `%${escapedLike}%`;
 
-    const publicRows = db.db
-      .prepare(
-        `SELECT sp.user_id
-         FROM social_profiles sp
-         JOIN users u ON u.id = sp.user_id
-         WHERE sp.is_public = 1 AND sp.user_id != ?`
-      )
-      .all(user.sub) as Array<{ user_id: string }>;
+    const publicRows = q
+      ? (db.db
+          .prepare(
+            `SELECT sp.user_id
+             FROM social_profiles sp
+             JOIN users u ON u.id = sp.user_id
+             LEFT JOIN user_settings us ON us.user_id = sp.user_id
+             WHERE sp.is_public = 1
+               AND sp.user_id != ?
+               AND (
+                 lower(sp.handle) LIKE ? ESCAPE '\\'
+                 OR lower(u.username) LIKE ? ESCAPE '\\'
+                 OR lower(u.display_name) LIKE ? ESCAPE '\\'
+                 OR lower(coalesce(json_extract(us.settings_json, '$.userName'), '')) LIKE ? ESCAPE '\\'
+               )
+             ORDER BY sp.updated_at DESC
+             LIMIT 25`
+          )
+          .all(user.sub, likePattern, likePattern, likePattern, likePattern) as Array<{
+          user_id: string;
+        }>)
+      : (db.db
+          .prepare(
+            `SELECT sp.user_id
+             FROM social_profiles sp
+             JOIN users u ON u.id = sp.user_id
+             WHERE sp.is_public = 1 AND sp.user_id != ?
+             ORDER BY sp.updated_at DESC
+             LIMIT 25`
+          )
+          .all(user.sub) as Array<{ user_id: string }>);
 
     const matches: SocialProfileSummary[] = [];
     for (const r of publicRows) {
       const summary = buildProfileSummary(r.user_id, user.sub);
-      if (!summary) continue;
-      if (
-        !q ||
-        summary.handle.toLowerCase().includes(q) ||
-        summary.displayName.toLowerCase().includes(q) ||
-        summary.username.toLowerCase().includes(q)
-      ) {
-        matches.push(summary);
-      }
-      if (matches.length >= 25) break;
+      if (summary) matches.push(summary);
     }
 
     return { users: matches };

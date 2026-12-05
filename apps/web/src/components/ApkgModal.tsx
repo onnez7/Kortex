@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Database,
@@ -32,6 +32,8 @@ interface ApkgModalProps {
   onBeforeImport?: () => Promise<void>;
   onImportComplete: () => Promise<void>;
   onRequireAuth: () => void;
+  pendingDesktopFile?: File | null;
+  onClearPendingDesktopFile?: () => void;
 }
 
 function parseDelimitedText(text: string, delimiter: string): string[][] {
@@ -82,6 +84,8 @@ export const ApkgModal: React.FC<ApkgModalProps> = ({
   onBeforeImport,
   onImportComplete,
   onRequireAuth,
+  pendingDesktopFile,
+  onClearPendingDesktopFile,
 }) => {
   const [tab, setTab] = useState<'apkg' | 'csv' | 'maintenance'>('apkg');
   const [preserveScheduling, setPreserveScheduling] = useState(true);
@@ -112,6 +116,14 @@ export const ApkgModal: React.FC<ApkgModalProps> = ({
     () => (csvRaw.trim() ? parseDelimitedText(csvRaw, csvDelimiter) : []),
     [csvRaw, csvDelimiter]
   );
+
+  useEffect(() => {
+    if (!isOpen || !pendingDesktopFile) return;
+    const f = pendingDesktopFile;
+    onClearPendingDesktopFile?.();
+    void handleFileSelect(f);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, pendingDesktopFile]);
 
   if (!isOpen) return null;
 

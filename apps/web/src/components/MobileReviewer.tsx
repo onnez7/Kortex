@@ -31,7 +31,10 @@ import {
 } from '@kortex/shared';
 import { getMediaBaseUrl } from '../lib/apiClient.js';
 import { setKeepAwake, syncNativeStatusBar, triggerHaptic } from '../lib/nativeBridge.js';
-import { resolveOfflineAwareMediaUrl } from '../lib/offlineMediaCache.js';
+import {
+  hydrateContainerOfflineMedia,
+  resolveOfflineAwareMediaUrl,
+} from '../lib/offlineMediaCache.js';
 import { extractSafePlainText, sanitizeCardHtml } from '../lib/sanitizeHtml.js';
 import { PomodoroInlinePill } from './GlobalPomodoroIsland.js';
 import { MobileSettingsView } from './MobileSettingsView.js';
@@ -225,6 +228,7 @@ export const MobileReviewer: React.FC<MobileReviewerProps> = ({
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const audioRevokeRef = useRef<(() => void) | null>(null);
+  const cardBodyContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Timing & gesture state
   const cardShownAtRef = useRef<number>(Date.now());
@@ -333,6 +337,10 @@ export const MobileReviewer: React.FC<MobileReviewerProps> = ({
       typingExpectedAnswer: res.typingExpectedAnswer || null,
     };
   }, [currentCard, currentNote, currentNotetype, currentDeck?.name]);
+
+  useEffect(() => {
+    return hydrateContainerOfflineMedia(cardBodyContainerRef.current);
+  }, [rendered.frontHtml, rendered.cleanBackOnlyHtml, revealed]);
 
   const audioFiles = useMemo(() => {
     const fallback = extractAudioFilesFromNote(currentNote);
@@ -909,6 +917,7 @@ export const MobileReviewer: React.FC<MobileReviewerProps> = ({
           }}
         >
           <div
+            ref={cardBodyContainerRef}
             className={`oni-mobile-flip-inner ${
               revealed && mobile.cardFlipStyle === '3d_fold_card' ? 'is-flipped' : ''
             }`}
@@ -960,7 +969,7 @@ export const MobileReviewer: React.FC<MobileReviewerProps> = ({
                 }}
               >
                 <div
-                  className="oni-mobile-card-html break-words [&_img]:max-h-56 [&_img]:rounded-xl [&_img]:mx-auto [&_img]:my-2"
+                  className="oni-mobile-card-html relative overflow-hidden isolate [contain:layout_style] break-words [&_img]:max-h-56 [&_img]:rounded-xl [&_img]:mx-auto [&_img]:my-2"
                   dangerouslySetInnerHTML={{ __html: rendered.frontHtml }}
                 />
                 {rendered.typingExpectedAnswer && (
@@ -1032,7 +1041,7 @@ export const MobileReviewer: React.FC<MobileReviewerProps> = ({
                 }}
               >
                 <div
-                  className={`oni-mobile-card-html ${ioMasksHidden ? 'io-masks-hidden' : ''} opacity-55 font-semibold leading-snug break-words [&_img]:max-h-36 [&_img]:rounded-xl`}
+                  className={`oni-mobile-card-html relative overflow-hidden isolate [contain:layout_style] ${ioMasksHidden ? 'io-masks-hidden' : ''} opacity-55 font-semibold leading-snug break-words [&_img]:max-h-36 [&_img]:rounded-xl`}
                   style={{
                     fontSize: `${Math.round(18 * (mobile.cardFontScalePct / 100))}px`,
                   }}
@@ -1059,7 +1068,7 @@ export const MobileReviewer: React.FC<MobileReviewerProps> = ({
                   </div>
                 )}
                 <div
-                  className={`oni-mobile-card-html ${ioMasksHidden ? 'io-masks-hidden' : ''} font-bold leading-snug break-words [&_img]:max-h-56 [&_img]:rounded-xl`}
+                  className={`oni-mobile-card-html relative overflow-hidden isolate [contain:layout_style] ${ioMasksHidden ? 'io-masks-hidden' : ''} font-bold leading-snug break-words [&_img]:max-h-56 [&_img]:rounded-xl`}
                   style={{
                     fontSize: `${Math.round(24 * (mobile.cardFontScalePct / 100))}px`,
                   }}

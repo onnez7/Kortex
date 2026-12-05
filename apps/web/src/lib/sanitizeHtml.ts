@@ -128,6 +128,34 @@ const CARD_ALLOWED_ATTR = [
   'y2',
 ];
 
+function sanitizeInlineStyleValue(rawStyle: string, isIoSvg: boolean): string {
+  if (!rawStyle) return '';
+  const safeDecls: string[] = [];
+  for (const decl of rawStyle.split(';')) {
+    const colonIdx = decl.indexOf(':');
+    if (colonIdx <= 0) continue;
+    const prop = decl.slice(0, colonIdx).trim().toLowerCase();
+    const val = decl.slice(colonIdx + 1).trim();
+    if (!prop || !val) continue;
+    if (
+      /(?:url\s*\(|expression\s*\(|@import|behavior\s*:|-moz-binding)/i.test(decl)
+    ) {
+      continue;
+    }
+    if (prop === 'position') {
+      const lowerVal = val.toLowerCase();
+      if (lowerVal === 'fixed' || lowerVal === 'sticky') continue;
+      if (lowerVal === 'absolute' && !isIoSvg) continue;
+    }
+    if (prop === 'z-index') continue;
+    if ((prop === 'inset' || prop === 'top' || prop === 'left' || prop === 'right' || prop === 'bottom') && !isIoSvg) {
+      continue;
+    }
+    safeDecls.push(`${prop}: ${val}`);
+  }
+  return safeDecls.join('; ');
+}
+
 let hookInstalled = false;
 function ensureDomPurifyHooks(): void {
   if (hookInstalled || typeof window === 'undefined') return;
@@ -135,6 +163,19 @@ function ensureDomPurifyHooks(): void {
   DOMPurify.addHook('afterSanitizeAttributes', (node) => {
     if ('target' in node && node.getAttribute('target') === '_blank') {
       node.setAttribute('rel', 'noopener noreferrer');
+    }
+    if ('getAttribute' in node && typeof node.getAttribute === 'function') {
+      const rawStyle = node.getAttribute('style');
+      if (rawStyle !== null) {
+        const cls = node.getAttribute('class') || '';
+        const isIoSvg = /\b(?:kortex|omusubi)-io-svg\b/.test(cls);
+        const cleaned = sanitizeInlineStyleValue(rawStyle, isIoSvg);
+        if (cleaned) {
+          node.setAttribute('style', cleaned);
+        } else {
+          node.removeAttribute('style');
+        }
+      }
     }
   });
 }

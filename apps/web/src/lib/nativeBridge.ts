@@ -1,4 +1,8 @@
-import type { MobileAppSettings, MobileHapticsIntensity } from '@kortex/shared';
+import type {
+  DesktopAppSettings,
+  MobileAppSettings,
+  MobileHapticsIntensity,
+} from '@kortex/shared';
 
 export type AppRuntimePlatform = 'android' | 'ios' | 'desktop' | 'web';
 
@@ -42,8 +46,20 @@ interface CapacitorPluginRegistry {
 }
 
 interface GlobalNativeWindow {
-  __TAURI_INTERNALS__?: unknown;
-  __TAURI__?: unknown;
+  __TAURI_INTERNALS__?: {
+    invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+  };
+  __TAURI__?: {
+    core?: {
+      invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+    };
+    event?: {
+      listen?: (
+        event: string,
+        handler: (event: { payload: unknown }) => void
+      ) => Promise<() => void>;
+    };
+  };
   Capacitor?: {
     isNativePlatform?: () => boolean;
     getPlatform?: () => string;
@@ -379,28 +395,41 @@ export function registerNativeLifecycle(handlers: {
 }): () => void {
   const plugins = getPlugins();
   const removers: Array<() => void> = [];
+  let disposed = false;
 
   if (plugins.App?.addListener) {
     void plugins.App.addListener('appUrlOpen', (data) => {
-      if (typeof data.url === 'string' && handlers.onDeepLink) {
+      if (!disposed && typeof data.url === 'string' && handlers.onDeepLink) {
         handlers.onDeepLink(data.url);
       }
-    }).then((h) => removers.push(() => void h.remove()));
+    }).then((h) => {
+      if (disposed) void h.remove();
+      else removers.push(() => void h.remove());
+    });
 
     void plugins.App.addListener('backButton', () => {
+      if (disposed) return;
       const handled = handlers.onBackButton?.() ?? false;
       if (!handled) {
         void plugins.App?.exitApp?.();
       }
-    }).then((h) => removers.push(() => void h.remove()));
+    }).then((h) => {
+      if (disposed) void h.remove();
+      else removers.push(() => void h.remove());
+    });
 
     void plugins.App.addListener('appStateChange', (data) => {
+      if (disposed) return;
       if (data.isActive) handlers.onResume?.();
       else handlers.onPause?.();
-    }).then((h) => removers.push(() => void h.remove()));
+    }).then((h) => {
+      if (disposed) void h.remove();
+      else removers.push(() => void h.remove());
+    });
   }
 
   const onVisibility = () => {
+    if (disposed) return;
     if (document.visibilityState === 'visible') handlers.onResume?.();
     else handlers.onPause?.();
   };
@@ -410,6 +439,7 @@ export function registerNativeLifecycle(handlers: {
   }
 
   return () => {
+    disposed = true;
     for (const r of removers) {
       try {
         r();
@@ -418,4 +448,85 @@ export function registerNativeLifecycle(handlers: {
       }
     }
   };
+}
+
+export async function invokeTauriCommand<T = unknown>(
+  cmd: string,
+  args?: Record<string, unknown>
+): Promise<T | null> {
+  if (getAppPlatform() !== 'desktop') return null;
+  const w = getWin();
+  const invoker = w.__TAURI__?.core?.invoke || w.__TAURI_INTERNALS__?.invoke;
+  if (!invoker) return null;
+  try {
+    return await invoker<T>(cmd, args);
+  } catch {
+    return null;
+  }
+}
+
+export async function listenTauriEvent(
+  eventName: string,
+  cb: () => void
+): Promise<() => void> {
+  if (getAppPlatform() !== 'desktop') return () => undefined;
+  const w = getWin();
+  const listenFn = w.__TAURI__?.event?.listen;
+  if (!listenFn) return () => undefined;
+  try {
+    const unlisten = await listenFn(eventName, () => cb());
+    return () => {
+      try {
+        unlisten();
+      } catch {
+        // ignore
+      }
+    };
+  } catch {
+    return () => undefined;
+  }
+}
+
+let lastSyncedLaunchAtStartup: boolean | undefined;
+
+export async function syncDesktopSettingsToNative(
+  desktop?: DesktopAppSettings
+): Promise<void> {
+  if (!desktop) return;
+  const clampedZoom = Math.min(130, Math.max(80, Math.round(desktop.windowZoomPct || 100)));
+  if (getAppPlatform() !== 'desktop') {
+    return;
+  }
+
+  await invokeTauriCommand('set_minimize_to_tray', { enabled: Boolean(desktop.minimizeToTray) });
+  await invokeTauriCommand('set_auto_sync_on_close', { enabled: Boolean(desktop.autoSyncOnClose) });
+
+  const zoomApplied = await invokeTauriCommand('set_window_zoom', { zoomPct: clampedZoom });
+  if (zoomApplied === null && typeof document !== 'undefined') {
+    document.documentElement.style.zoom = clampedZoom === 100 ? '' : `${clampedZoom}%`;
+  }
+
+  const launchFlag = Boolean(desktop.launchAtStartup);
+  if (lastSyncedLaunchAtStartup !== launchFlag) {
+    lastSyncedLaunchAtStartup = launchFlag;
+    await invokeTauriCommand('set_launch_at_startup', { enabled: launchFlag });
+  }
+}
+
+export async function consumeDesktopPendingOpenFiles(): Promise<
+  Array<{ name: string; bytes: Uint8Array }>
+> {
+  const paths = await invokeTauriCommand<string[]>('take_pending_open_files');
+  if (!Array.isArray(paths) || paths.length === 0) return [];
+  const files: Array<{ name: string; bytes: Uint8Array }> = [];
+  for (const filePath of paths) {
+    const rawBytes = await invokeTauriCommand<number[]>('read_pending_apkg_file', {
+      path: filePath,
+    });
+    if (Array.isArray(rawBytes) && rawBytes.length > 0) {
+      const name = filePath.split(/[\\/]/).pop() || 'package.apkg';
+      files.push({ name, bytes: new Uint8Array(rawBytes) });
+    }
+  }
+  return files;
 }

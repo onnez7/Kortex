@@ -87,6 +87,10 @@ export function ensureDataPaths(customRoot?: string): DataPaths {
 export class OmusubiDatabase {
   public readonly db: DatabaseSync;
   public readonly paths: DataPaths;
+  private shareSummaryCache = new Map<
+    string,
+    { summary: SharedDeckSummary | null; ownerUserId: string; ownerUsn: number; expiresAt: number }
+  >();
 
   constructor(customRoot?: string, options?: { skipInit?: boolean }) {
     this.paths = ensureDataPaths(customRoot);
@@ -1145,11 +1149,8 @@ export class OmusubiDatabase {
     }));
   }
 
-  public getNotetypes(userId: string, sinceUsn = 0): Notetype[] {
-    const rows = this.db
-      .prepare('SELECT * FROM notetypes WHERE user_id = ? AND usn > ?')
-      .all(userId, sinceUsn) as Array<Record<string, unknown>>;
-    return rows.map((r) => ({
+  private mapNotetypeRow(r: Record<string, unknown>): Notetype {
+    return {
       id: String(r.id),
       name: String(r.name),
       kind: (
@@ -1165,7 +1166,69 @@ export class OmusubiDatabase {
       deleted: Boolean(r.deleted),
       updatedAt: Number(r.updated_at),
       usn: Number(r.usn),
-    }));
+    };
+  }
+
+  private mapNoteRow(r: Record<string, unknown>): Note {
+    return {
+      id: String(r.id),
+      guid: String(r.guid),
+      notetypeId: String(r.notetype_id),
+      fields: JSON.parse(String(r.fields_json || '[]')),
+      tags: JSON.parse(String(r.tags_json || '[]')),
+      deleted: Boolean(r.deleted),
+      createdAt:
+        r.created_at !== null && r.created_at !== undefined
+          ? Number(r.created_at)
+          : Number(r.updated_at),
+      updatedAt: Number(r.updated_at),
+      usn: Number(r.usn),
+    };
+  }
+
+  private mapCardRow(r: Record<string, unknown>): Card {
+    return {
+      id: String(r.id),
+      noteId: String(r.note_id),
+      deckId: String(r.deck_id),
+      ord: Number(r.ord),
+      state: Number(r.state) as Card['state'],
+      due: Number(r.due),
+      stability: Number(r.stability),
+      difficulty: Number(r.difficulty),
+      elapsedDays: Number(r.elapsed_days),
+      scheduledDays: Number(r.scheduled_days),
+      reps: Number(r.reps),
+      lapses: Number(r.lapses),
+      stepIndex: Number(r.step_index ?? 0),
+      lastReview: r.last_review !== null ? Number(r.last_review) : null,
+      flags: Number(r.flags) as Card['flags'],
+      suspended: Boolean(r.suspended),
+      buried: Boolean(r.buried),
+      originalDeckId: r.original_deck_id ? String(r.original_deck_id) : null,
+      originalDue:
+        r.original_due !== null && r.original_due !== undefined
+          ? Number(r.original_due)
+          : null,
+      customPosition:
+        r.custom_position !== null && r.custom_position !== undefined
+          ? Number(r.custom_position)
+          : undefined,
+      deleted: Boolean(r.deleted),
+      createdAt:
+        r.created_at !== null && r.created_at !== undefined
+          ? Number(r.created_at)
+          : Number(r.updated_at),
+      updatedAt: Number(r.updated_at),
+      usn: Number(r.usn),
+    };
+  }
+
+  public getNotetypes(userId: string, sinceUsn = 0): Notetype[] {
+    const rows = this.db
+      .prepare('SELECT * FROM notetypes WHERE user_id = ? AND usn > ?')
+      .all(userId, sinceUsn) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapNotetypeRow(r));
   }
 
   public getDeckById(userId: string, deckId: string): Deck | undefined {
@@ -1203,105 +1266,28 @@ export class OmusubiDatabase {
     const r = this.db
       .prepare('SELECT * FROM notes WHERE user_id = ? AND id = ?')
       .get(userId, noteId) as Record<string, unknown> | undefined;
-    if (!r) return undefined;
-    return {
-      id: String(r.id),
-      guid: String(r.guid),
-      notetypeId: String(r.notetype_id),
-      fields: JSON.parse(String(r.fields_json || '[]')),
-      tags: JSON.parse(String(r.tags_json || '[]')),
-      deleted: Boolean(r.deleted),
-      createdAt: r.created_at !== null && r.created_at !== undefined ? Number(r.created_at) : Number(r.updated_at),
-      updatedAt: Number(r.updated_at),
-      usn: Number(r.usn),
-    };
+    return r ? this.mapNoteRow(r) : undefined;
   }
 
   public getCardById(userId: string, cardId: string): Card | undefined {
     const r = this.db
       .prepare('SELECT * FROM cards WHERE user_id = ? AND id = ?')
       .get(userId, cardId) as Record<string, unknown> | undefined;
-    if (!r) return undefined;
-    return {
-      id: String(r.id),
-      noteId: String(r.note_id),
-      deckId: String(r.deck_id),
-      ord: Number(r.ord),
-      state: Number(r.state) as Card['state'],
-      due: Number(r.due),
-      stability: Number(r.stability),
-      difficulty: Number(r.difficulty),
-      elapsedDays: Number(r.elapsed_days),
-      scheduledDays: Number(r.scheduled_days),
-      reps: Number(r.reps),
-      lapses: Number(r.lapses),
-      stepIndex: Number(r.step_index ?? 0),
-      lastReview: r.last_review !== null ? Number(r.last_review) : null,
-      flags: Number(r.flags) as Card['flags'],
-      suspended: Boolean(r.suspended),
-      buried: Boolean(r.buried),
-      originalDeckId: r.original_deck_id ? String(r.original_deck_id) : null,
-      originalDue: r.original_due !== null && r.original_due !== undefined ? Number(r.original_due) : null,
-      customPosition:
-        r.custom_position !== null && r.custom_position !== undefined
-          ? Number(r.custom_position)
-          : undefined,
-      deleted: Boolean(r.deleted),
-      createdAt: r.created_at !== null && r.created_at !== undefined ? Number(r.created_at) : Number(r.updated_at),
-      updatedAt: Number(r.updated_at),
-      usn: Number(r.usn),
-    };
+    return r ? this.mapCardRow(r) : undefined;
   }
 
   public getNotes(userId: string, sinceUsn = 0): Note[] {
     const rows = this.db
       .prepare('SELECT * FROM notes WHERE user_id = ? AND usn > ?')
       .all(userId, sinceUsn) as Array<Record<string, unknown>>;
-    return rows.map((r) => ({
-      id: String(r.id),
-      guid: String(r.guid),
-      notetypeId: String(r.notetype_id),
-      fields: JSON.parse(String(r.fields_json || '[]')),
-      tags: JSON.parse(String(r.tags_json || '[]')),
-      deleted: Boolean(r.deleted),
-      createdAt: r.created_at !== null && r.created_at !== undefined ? Number(r.created_at) : Number(r.updated_at),
-      updatedAt: Number(r.updated_at),
-      usn: Number(r.usn),
-    }));
+    return rows.map((r) => this.mapNoteRow(r));
   }
 
   public getCards(userId: string, sinceUsn = 0): Card[] {
     const rows = this.db
       .prepare('SELECT * FROM cards WHERE user_id = ? AND usn > ?')
       .all(userId, sinceUsn) as Array<Record<string, unknown>>;
-    return rows.map((r) => ({
-      id: String(r.id),
-      noteId: String(r.note_id),
-      deckId: String(r.deck_id),
-      ord: Number(r.ord),
-      state: Number(r.state) as Card['state'],
-      due: Number(r.due),
-      stability: Number(r.stability),
-      difficulty: Number(r.difficulty),
-      elapsedDays: Number(r.elapsed_days),
-      scheduledDays: Number(r.scheduled_days),
-      reps: Number(r.reps),
-      lapses: Number(r.lapses),
-      stepIndex: Number(r.step_index ?? 0),
-      lastReview: r.last_review !== null ? Number(r.last_review) : null,
-      flags: Number(r.flags) as Card['flags'],
-      suspended: Boolean(r.suspended),
-      buried: Boolean(r.buried),
-      originalDeckId: r.original_deck_id ? String(r.original_deck_id) : null,
-      originalDue: r.original_due !== null && r.original_due !== undefined ? Number(r.original_due) : null,
-      customPosition:
-        r.custom_position !== null && r.custom_position !== undefined
-          ? Number(r.custom_position)
-          : undefined,
-      deleted: Boolean(r.deleted),
-      updatedAt: Number(r.updated_at),
-      usn: Number(r.usn),
-    }));
+    return rows.map((r) => this.mapCardRow(r));
   }
 
   public getRevlogs(userId: string, sinceUsn = 0): ReviewLogEntry[] {
@@ -1759,6 +1745,28 @@ export class OmusubiDatabase {
     return referenced;
   }
 
+  private queryRowsByIdsChunked(
+    table: 'cards' | 'notes' | 'notetypes',
+    column: 'deck_id' | 'id',
+    userId: string,
+    ids: string[]
+  ): Array<Record<string, unknown>> {
+    if (ids.length === 0) return [];
+    const results: Array<Record<string, unknown>> = [];
+    const CHUNK = 500;
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const slice = ids.slice(i, i + CHUNK);
+      const placeholders = slice.map(() => '?').join(',');
+      const rows = this.db
+        .prepare(
+          `SELECT * FROM ${table} WHERE user_id = ? AND deleted = 0 AND ${column} IN (${placeholders})`
+        )
+        .all(userId, ...slice) as Array<Record<string, unknown>>;
+      for (const r of rows) results.push(r);
+    }
+    return results;
+  }
+
   private getSubtreeDeckBundle(ownerUserId: string, rootDeckId: string, includeSubdecks: boolean) {
     const allDecks = this.getDecks(ownerUserId).filter((d) => !d.deleted && !d.isFiltered);
     const rootDeck = allDecks.find((d) => d.id === rootDeckId);
@@ -1768,22 +1776,37 @@ export class OmusubiDatabase {
     const matchedDecks = includeSubdecks
       ? allDecks.filter((d) => d.id === rootDeck.id || d.name.startsWith(prefix))
       : [rootDeck];
-    const deckIdSet = new Set(matchedDecks.map((d) => d.id));
+    const matchedDeckIds = matchedDecks.map((d) => d.id);
 
-    const allCards = this.getCards(ownerUserId).filter(
-      (c) => !c.deleted && deckIdSet.has(c.deckId)
+    // Fetch ONLY the cards belonging to this subtree using idx_cards_sched
+    const allCards = this.queryRowsByIdsChunked('cards', 'deck_id', ownerUserId, matchedDeckIds).map(
+      (r) => this.mapCardRow(r)
     );
-    const noteIdSet = new Set(allCards.map((c) => c.noteId));
-    const matchedNotes = this.getNotes(ownerUserId).filter(
-      (n) => !n.deleted && noteIdSet.has(n.id)
+    if (allCards.length === 0) {
+      return {
+        rootDeck,
+        decks: matchedDecks,
+        notes: [] as Note[],
+        cards: [] as Card[],
+        notetypes: [] as Notetype[],
+        mediaFiles: new Set<string>(),
+      };
+    }
+
+    const noteIdList = Array.from(new Set(allCards.map((c) => c.noteId)));
+    const matchedNotes = this.queryRowsByIdsChunked('notes', 'id', ownerUserId, noteIdList).map(
+      (r) => this.mapNoteRow(r)
     );
     const validNoteIds = new Set(matchedNotes.map((n) => n.id));
     const matchedCards = allCards.filter((c) => validNoteIds.has(c.noteId));
 
-    const notetypeIds = new Set(matchedNotes.map((n) => n.notetypeId));
-    const matchedNotetypes = this.getNotetypes(ownerUserId).filter(
-      (nt) => !nt.deleted && notetypeIds.has(nt.id)
-    );
+    const notetypeIdList = Array.from(new Set(matchedNotes.map((n) => n.notetypeId)));
+    const matchedNotetypes = this.queryRowsByIdsChunked(
+      'notetypes',
+      'id',
+      ownerUserId,
+      notetypeIdList
+    ).map((r) => this.mapNotetypeRow(r));
     const mediaFiles = this.extractMediaFilenamesFromNotes(matchedNotes);
 
     return {
@@ -1874,6 +1897,7 @@ export class OmusubiDatabase {
           code,
           input.ownerUserId
         );
+      this.shareSummaryCache.delete(code);
       return this.getSharedDeckByCode(code);
     }
 
@@ -1911,11 +1935,35 @@ export class OmusubiDatabase {
   }
 
   public getSharedDeckByCode(code: string): SharedDeckSummary | null {
+    const now = Date.now();
+    const cached = this.shareSummaryCache.get(code);
+    if (cached && cached.expiresAt > now) {
+      if (this.getCurrentUsn(cached.ownerUserId) === cached.ownerUsn) {
+        return cached.summary;
+      }
+      this.shareSummaryCache.delete(code);
+    }
+
     const row = this.db
       .prepare('SELECT * FROM shared_decks WHERE code = ?')
       .get(code) as Record<string, unknown> | undefined;
     if (!row) return null;
-    return this.mapSharedDeckRow(row);
+
+    const ownerUserId = String(row.owner_user_id);
+    const ownerUsn = this.getCurrentUsn(ownerUserId);
+    const summary = this.mapSharedDeckRow(row);
+
+    if (this.shareSummaryCache.size >= 500) {
+      const oldestKey = this.shareSummaryCache.keys().next().value;
+      if (oldestKey !== undefined) this.shareSummaryCache.delete(oldestKey);
+    }
+    this.shareSummaryCache.set(code, {
+      summary,
+      ownerUserId,
+      ownerUsn,
+      expiresAt: now + 60_000,
+    });
+    return summary;
   }
 
   public getPublicDeckShare(code: string): SharedDeckSummary | null {
@@ -1959,6 +2007,7 @@ export class OmusubiDatabase {
       )
       .run(title, description, defaultParentPrefix, includeSubdecks, isPublic, Date.now(), code, ownerUserId);
 
+    this.shareSummaryCache.delete(code);
     return this.getSharedDeckByCode(code);
   }
 
@@ -1966,6 +2015,7 @@ export class OmusubiDatabase {
     const info = this.db
       .prepare('DELETE FROM shared_decks WHERE code = ? AND owner_user_id = ?')
       .run(code, ownerUserId);
+    this.shareSummaryCache.delete(code);
     return Number(info.changes) > 0;
   }
 
@@ -2207,6 +2257,7 @@ export class OmusubiDatabase {
       }
     }
 
+    this.shareSummaryCache.delete(code);
     const updatedShare = this.getSharedDeckByCode(code);
     return {
       ok: true,

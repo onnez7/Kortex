@@ -1706,6 +1706,26 @@ async function performDeltaSyncInternal(forceFullPull = false): Promise<{
   };
 }
 
+export async function createLocalPreSyncBackup(): Promise<void> {
+  const [decks, deckConfigs, notetypes, notes, cards, revlogs] = await Promise.all([
+    localDb.decks.toArray(),
+    localDb.deckConfigs.toArray(),
+    localDb.notetypes.toArray(),
+    localDb.notes.toArray(),
+    localDb.cards.toArray(),
+    localDb.revlogs.toArray(),
+  ]);
+  await setMeta('pre_full_sync_backup', {
+    createdAt: Date.now(),
+    decks,
+    deckConfigs,
+    notetypes,
+    notes,
+    cards,
+    revlogs,
+  });
+}
+
 export async function clearLocalSessionData(): Promise<void> {
   await clearOfflineMediaCache().catch(() => {});
   await localDb.transaction(

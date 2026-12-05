@@ -292,6 +292,9 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
   const cardMenuRef = useRef<HTMLDivElement | null>(null);
   const sidebarMenuRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const tableScrollRef = useRef<HTMLDivElement | null>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(560);
   const langBr = getLanguagePack(language).ui.browser;
 
   const noteById = useMemo(() => new Map(notes.map((n) => [n.id, n])), [notes]);
@@ -319,11 +322,28 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
   );
 
   const deferredQuery = useDeferredValue(query);
-  const [visibleLimit, setVisibleLimit] = useState(400);
 
   useEffect(() => {
-    setVisibleLimit(400);
+    if (tableScrollRef.current) {
+      tableScrollRef.current.scrollTop = 0;
+    }
+    setScrollTop(0);
   }, [deferredQuery, viewMode, sortBy, sortDir]);
+
+  useEffect(() => {
+    const el = tableScrollRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    setViewportHeight(el.clientHeight || 560);
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.contentRect.height > 0) {
+          setViewportHeight(entry.contentRect.height);
+        }
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [mode]);
 
   const filteredCards = useMemo(() => {
     const matched = filterCardsByAnkiQuery(deferredQuery, {
@@ -382,10 +402,19 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
     deckById,
   ]);
 
-  const visibleCards = useMemo(
-    () => filteredCards.slice(0, visibleLimit),
-    [filteredCards, visibleLimit]
+  const ROW_HEIGHT = 42;
+  const OVERSCAN = 15;
+  const startIdx = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
+  const endIdx = Math.min(
+    filteredCards.length,
+    Math.ceil((scrollTop + viewportHeight) / ROW_HEIGHT) + OVERSCAN
   );
+  const virtualSlice = useMemo(
+    () => filteredCards.slice(startIdx, endIdx),
+    [filteredCards, startIdx, endIdx]
+  );
+  const topSpacerPx = startIdx * ROW_HEIGHT;
+  const bottomSpacerPx = Math.max(0, (filteredCards.length - endIdx) * ROW_HEIGHT);
   const selectedArray = useMemo(() => Array.from(selectedIds), [selectedIds]);
 
   const activeCard = useMemo(() => {
@@ -397,8 +426,8 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
       const found = filteredCards.find((c) => c.id === selectedArray[0]);
       if (found) return found;
     }
-    return visibleCards[0] || null;
-  }, [activeCardId, filteredCards, selectedArray, visibleCards]);
+    return filteredCards[0] || null;
+  }, [activeCardId, filteredCards, selectedArray]);
 
   const activePreview = useMemo(() => {
     if (!previewOpen || !activeCard) return null;
@@ -475,7 +504,7 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === 'a') {
         e.preventDefault();
-        setSelectedIds(new Set(visibleCards.map((c) => c.id)));
+        setSelectedIds(new Set(filteredCards.map((c) => c.id)));
       } else if (mod && e.key.toLowerCase() === 'd' && selectedArray.length > 0) {
         e.preventDefault();
         openMoveDeckDialog(selectedArray);
@@ -498,7 +527,7 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
       document.removeEventListener('keydown', onKeyDown);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, dialog, selectedIds, selectedArray, visibleCards, cards]);
+  }, [mode, dialog, selectedIds, selectedArray, filteredCards, cards]);
 
   if (mode === 'hashi') {
     const visibleNotes = hashiNotes.filter((hn) => {
@@ -703,7 +732,7 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
     if (e.shiftKey && lastClickedIdx !== null) {
       const start = Math.min(lastClickedIdx, idx);
       const end = Math.max(lastClickedIdx, idx);
-      const rangeIds = visibleCards.slice(start, end + 1).map((c) => c.id);
+      const rangeIds = filteredCards.slice(start, end + 1).map((c) => c.id);
       setSelectedIds((prev) => {
         const next = new Set(e.ctrlKey || e.metaKey ? prev : []);
         rangeIds.forEach((id) => next.add(id));
@@ -1595,7 +1624,11 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
         {/* Right Pane: Results Table + Optional Live Preview */}
         <div className="flex-1 min-w-0 flex flex-col gap-3 min-h-0">
           <div className="onigiri-card flex-1 min-h-0 overflow-hidden flex flex-col">
-            <div className="overflow-auto flex-1">
+            <div
+              ref={tableScrollRef}
+              onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+              className="overflow-auto flex-1"
+            >
               <table className="w-full text-left text-xs border-collapse">
                 <thead
                   className="sticky top-0 z-10 backdrop-blur-md"
@@ -1607,7 +1640,7 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
                         type="button"
                         onClick={() => {
                           if (selectedIds.size > 0) setSelectedIds(new Set());
-                          else setSelectedIds(new Set(visibleCards.map((c) => c.id)));
+                          else setSelectedIds(new Set(filteredCards.map((c) => c.id)));
                         }}
                         className="opacity-75 hover:opacity-100 cursor-pointer"
                         title="Selecionar todos visíveis (Ctrl+A)"
@@ -1625,154 +1658,167 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleCards.length === 0 ? (
+                  {filteredCards.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="py-12 text-center opacity-60">
                         {langBr.emptyResults}
                       </td>
                     </tr>
                   ) : (
-                    visibleCards.map((card, idx) => {
-                      const note = noteById.get(card.noteId);
-                      const deck = deckById.get(card.deckId);
-                      const nt = note ? ntById.get(note.notetypeId) : undefined;
-                      if (!note) return null;
-                      const cleanFront =
-                        nt?.kind === 'image_occlusion'
-                          ? `Oclusão #${card.ord + 1} ${note.fields[2] || ''}`
-                          : (note.fields[0] || '')
-                              .replace(/\[sound:[^\]]+\]/gi, ' 🔊')
-                              .replace(/<[^>]*>/g, ' ')
-                              .replace(/\s+/g, ' ')
-                              .trim()
-                              .slice(0, 95);
-                      const stateLabels = ['Novo', 'Aprend.', 'Revisão', 'Reaprend.'];
-                      const rVal =
-                        card.state === 0 ? '—' : `${Math.round(computeCardRetrievability(card) * 100)}%`;
-                      const isSel = selectedIds.has(card.id);
-                      const isActiveRow = activeCard?.id === card.id;
-                      const flagColor = card.flags ? FLAG_COLOR_BY_NUM[card.flags] : undefined;
-
-                      return (
-                        <tr
-                          key={card.id}
-                          draggable
-                          onDragStart={(e) => {
-                            const idsToDrag = isSel && selectedArray.length > 0 ? selectedArray : [card.id];
-                            setDraggingCardIds(idsToDrag);
-                            setDraggingDeckId(null);
-                            e.dataTransfer.effectAllowed = 'move';
-                            e.dataTransfer.setData('text/plain', `cards:${JSON.stringify(idsToDrag)}`);
-                          }}
-                          onDragEnd={() => {
-                            setDraggingCardIds(null);
-                            setCardDropDeckId(null);
-                          }}
-                          onClick={(e) => handleRowClick(e, card, idx)}
-                          onDoubleClick={() => onEditNote(note)}
-                          onContextMenu={(e) => openCardMenuAt(e, card, note, idx)}
-                          className="group border-b last:border-0 hover:bg-[var(--surface-subtle)] cursor-pointer select-none"
-                          style={{
-                            borderColor: 'var(--surface-divider)',
-                            background: isSel
-                              ? 'var(--highlight-bg)'
-                              : card.suspended
-                              ? 'rgba(245, 158, 11, 0.08)'
-                              : undefined,
-                            boxShadow:
-                              isActiveRow && previewOpen
-                                ? 'inset 2px 0 0 var(--accent-color)'
-                                : undefined,
-                          }}
-                        >
-                          <td className="p-2.5" onClick={(e) => e.stopPropagation()}>
-                            <div className="flex items-center gap-1.5">
-                              <input
-                                type="checkbox"
-                                checked={isSel}
-                                onChange={() => toggleCheckbox(card.id, idx)}
-                                className="cursor-pointer"
-                              />
-                              {flagColor && (
-                                <span
-                                  className="w-2 h-2 rounded-full shrink-0"
-                                  style={{ background: flagColor }}
-                                  title={`Bandeira ${card.flags}`}
-                                />
-                              )}
-                            </div>
-                          </td>
-                          <td className="p-2.5 font-medium max-w-xs truncate">
-                            <div className="truncate">{cleanFront || '(Sem texto)'}</div>
-                            {note.tags.length > 0 && (
-                              <div className="text-[10px] opacity-60 truncate">
-                                {note.tags.map((t) => `#${t}`).join(' ')}
-                              </div>
-                            )}
-                          </td>
-                          <td className="p-2.5 opacity-80 max-w-[180px] truncate" title={deck?.name}>
-                            {deck?.name || '—'}
-                          </td>
-                          <td className="p-2.5 opacity-80 tabular-nums whitespace-nowrap">
-                            {formatDueDate(card)}
-                          </td>
-                          <td className="p-2.5">
-                            <span
-                              className="px-2 py-0.5 rounded-full text-[10.5px] whitespace-nowrap"
-                              style={{
-                                background: card.suspended
-                                  ? 'rgba(245, 158, 11, 0.2)'
-                                  : 'var(--surface-input)',
-                                color: card.suspended ? '#fbbf24' : undefined,
-                              }}
-                            >
-                              {card.suspended
-                                ? 'Suspenso'
-                                : card.buried
-                                ? 'Enterrado'
-                                : stateLabels[card.state] || 'Novo'}
-                            </span>
-                          </td>
-                          <td className="p-2.5 opacity-85 tabular-nums whitespace-nowrap">
-                            {card.scheduledDays > 0 ? `${card.scheduledDays}d` : '—'} /{' '}
-                            {card.stability > 0 ? `${card.stability.toFixed(1)}d` : '—'}
-                          </td>
-                          <td className="p-2.5 opacity-85 tabular-nums">{rVal}</td>
-                          <td className="p-2.5" onClick={(e) => e.stopPropagation()}>
-                            <div className="flex items-center justify-end gap-0.5 opacity-75 group-hover:opacity-100">
-                              <button
-                                type="button"
-                                onClick={() => onEditNote(note)}
-                                className="p-1 rounded-lg hover:bg-[var(--highlight-bg)] cursor-pointer"
-                                title="Editar nota (duplo clique)"
-                              >
-                                <Edit3 className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  const r = e.currentTarget.getBoundingClientRect();
-                                  openCardMenuAt(
-                                    {
-                                      ...e,
-                                      clientX: r.right - 220,
-                                      clientY: r.bottom + 4,
-                                    } as React.MouseEvent,
-                                    card,
-                                    note,
-                                    idx
-                                  );
-                                }}
-                                className="p-1 rounded-lg hover:bg-[var(--highlight-bg)] cursor-pointer"
-                                title="Mais ações (botão direito)"
-                              >
-                                <MoreHorizontal className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </td>
+                    <>
+                      {topSpacerPx > 0 && (
+                        <tr aria-hidden="true">
+                          <td colSpan={8} style={{ height: topSpacerPx, padding: 0, border: 0 }} />
                         </tr>
-                      );
-                    })
+                      )}
+                      {virtualSlice.map((card, localIdx) => {
+                        const idx = startIdx + localIdx;
+                        const note = noteById.get(card.noteId);
+                        const deck = deckById.get(card.deckId);
+                        const nt = note ? ntById.get(note.notetypeId) : undefined;
+                        if (!note) return null;
+                        const cleanFront =
+                          nt?.kind === 'image_occlusion'
+                            ? `Oclusão #${card.ord + 1} ${note.fields[2] || ''}`
+                            : (note.fields[0] || '')
+                                .replace(/\[sound:[^\]]+\]/gi, ' 🔊')
+                                .replace(/<[^>]*>/g, ' ')
+                                .replace(/\s+/g, ' ')
+                                .trim()
+                                .slice(0, 95);
+                        const stateLabels = ['Novo', 'Aprend.', 'Revisão', 'Reaprend.'];
+                        const rVal =
+                          card.state === 0 ? '—' : `${Math.round(computeCardRetrievability(card) * 100)}%`;
+                        const isSel = selectedIds.has(card.id);
+                        const isActiveRow = activeCard?.id === card.id;
+                        const flagColor = card.flags ? FLAG_COLOR_BY_NUM[card.flags] : undefined;
+
+                        return (
+                          <tr
+                            key={card.id}
+                            draggable
+                            onDragStart={(e) => {
+                              const idsToDrag = isSel && selectedArray.length > 0 ? selectedArray : [card.id];
+                              setDraggingCardIds(idsToDrag);
+                              setDraggingDeckId(null);
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', `cards:${JSON.stringify(idsToDrag)}`);
+                            }}
+                            onDragEnd={() => {
+                              setDraggingCardIds(null);
+                              setCardDropDeckId(null);
+                            }}
+                            onClick={(e) => handleRowClick(e, card, idx)}
+                            onDoubleClick={() => onEditNote(note)}
+                            onContextMenu={(e) => openCardMenuAt(e, card, note, idx)}
+                            className="group h-[42px] border-b last:border-0 hover:bg-[var(--surface-subtle)] cursor-pointer select-none"
+                            style={{
+                              borderColor: 'var(--surface-divider)',
+                              background: isSel
+                                ? 'var(--highlight-bg)'
+                                : card.suspended
+                                ? 'rgba(245, 158, 11, 0.08)'
+                                : undefined,
+                              boxShadow:
+                                isActiveRow && previewOpen
+                                  ? 'inset 2px 0 0 var(--accent-color)'
+                                  : undefined,
+                            }}
+                          >
+                            <td className="p-2.5" onClick={(e) => e.stopPropagation()}>
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="checkbox"
+                                  checked={isSel}
+                                  onChange={() => toggleCheckbox(card.id, idx)}
+                                  className="cursor-pointer"
+                                />
+                                {flagColor && (
+                                  <span
+                                    className="w-2 h-2 rounded-full shrink-0"
+                                    style={{ background: flagColor }}
+                                    title={`Bandeira ${card.flags}`}
+                                  />
+                                )}
+                              </div>
+                            </td>
+                            <td className="p-2.5 font-medium max-w-xs truncate">
+                              <div className="truncate">{cleanFront || '(Sem texto)'}</div>
+                              {note.tags.length > 0 && (
+                                <div className="text-[10px] opacity-60 truncate">
+                                  {note.tags.map((t) => `#${t}`).join(' ')}
+                                </div>
+                              )}
+                            </td>
+                            <td className="p-2.5 opacity-80 max-w-[180px] truncate" title={deck?.name}>
+                              {deck?.name || '—'}
+                            </td>
+                            <td className="p-2.5 opacity-80 tabular-nums whitespace-nowrap">
+                              {formatDueDate(card)}
+                            </td>
+                            <td className="p-2.5">
+                              <span
+                                className="px-2 py-0.5 rounded-full text-[10.5px] whitespace-nowrap"
+                                style={{
+                                  background: card.suspended
+                                    ? 'rgba(245, 158, 11, 0.2)'
+                                    : 'var(--surface-input)',
+                                  color: card.suspended ? '#fbbf24' : undefined,
+                                }}
+                              >
+                                {card.suspended
+                                  ? 'Suspenso'
+                                  : card.buried
+                                  ? 'Enterrado'
+                                  : stateLabels[card.state] || 'Novo'}
+                              </span>
+                            </td>
+                            <td className="p-2.5 opacity-85 tabular-nums whitespace-nowrap">
+                              {card.scheduledDays > 0 ? `${card.scheduledDays}d` : '—'} /{' '}
+                              {card.stability > 0 ? `${card.stability.toFixed(1)}d` : '—'}
+                            </td>
+                            <td className="p-2.5 opacity-85 tabular-nums">{rVal}</td>
+                            <td className="p-2.5" onClick={(e) => e.stopPropagation()}>
+                              <div className="flex items-center justify-end gap-0.5 opacity-75 group-hover:opacity-100">
+                                <button
+                                  type="button"
+                                  onClick={() => onEditNote(note)}
+                                  className="p-1 rounded-lg hover:bg-[var(--highlight-bg)] cursor-pointer"
+                                  title="Editar nota (duplo clique)"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    const r = e.currentTarget.getBoundingClientRect();
+                                    openCardMenuAt(
+                                      {
+                                        ...e,
+                                        clientX: r.right - 220,
+                                        clientY: r.bottom + 4,
+                                      } as React.MouseEvent,
+                                      card,
+                                      note,
+                                      idx
+                                    );
+                                  }}
+                                  className="p-1 rounded-lg hover:bg-[var(--highlight-bg)] cursor-pointer"
+                                  title="Mais ações (botão direito)"
+                                >
+                                  <MoreHorizontal className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {bottomSpacerPx > 0 && (
+                        <tr aria-hidden="true">
+                          <td colSpan={8} style={{ height: bottomSpacerPx, padding: 0, border: 0 }} />
+                        </tr>
+                      )}
+                    </>
                   )}
                 </tbody>
               </table>
@@ -1785,21 +1831,7 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
               <span>
                 Clique direito em qualquer cartão ou baralho para abrir o menu completo · Arraste cartões para um baralho na esquerda para mover
               </span>
-              {filteredCards.length > visibleCards.length && (
-                <div className="flex items-center gap-2">
-                  <span>
-                    Exibindo {visibleCards.length} de {filteredCards.length} resultados
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setVisibleLimit((prev) => prev + 400)}
-                    className="px-2.5 py-0.5 rounded-md font-semibold border hover:bg-[var(--highlight-bg)] cursor-pointer"
-                    style={{ borderColor: 'var(--border)' }}
-                  >
-                    Carregar +400
-                  </button>
-                </div>
-              )}
+              <span>Exibindo {filteredCards.length} resultados (lista virtualizada)</span>
             </div>
           </div>
 
@@ -1841,7 +1873,7 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
                 >
                   <div className="oni-eyebrow">{langBr.front}</div>
                   <div
-                    className="prose prose-invert max-w-none text-xs leading-relaxed break-words [&_img]:max-h-36 [&_img]:rounded-lg"
+                    className="relative overflow-hidden isolate [contain:layout_style] prose prose-invert max-w-none text-xs leading-relaxed break-words [&_img]:max-h-36 [&_img]:rounded-lg"
                     dangerouslySetInnerHTML={{ __html: sanitizeCardHtml(activePreview.rendered.questionHtml) }}
                   />
                   {activePreview.rendered.audioFilesFront.length > 0 && (
@@ -1868,7 +1900,7 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
                 >
                   <div className="oni-eyebrow">{langBr.backSide}</div>
                   <div
-                    className="prose prose-invert max-w-none text-xs leading-relaxed break-words [&_img]:max-h-36 [&_img]:rounded-lg"
+                    className="relative overflow-hidden isolate [contain:layout_style] prose prose-invert max-w-none text-xs leading-relaxed break-words [&_img]:max-h-36 [&_img]:rounded-lg"
                     dangerouslySetInnerHTML={{ __html: sanitizeCardHtml(activePreview.rendered.answerHtml) }}
                   />
                   {activePreview.rendered.audioFilesBack.length > 0 && (

@@ -402,14 +402,14 @@ export const NotetypeManagerModal: React.FC<NotetypeManagerModalProps> = ({
                 <div className="onigiri-card p-4 space-y-2">
                   <div className="text-[10px] uppercase opacity-60 font-bold">Frente</div>
                   <div
-                    className="text-sm text-center py-4"
+                    className="relative overflow-hidden isolate [contain:layout_style] text-sm text-center py-4"
                     dangerouslySetInnerHTML={{ __html: sanitizeCardHtml(samplePreview.questionHtml) }}
                   />
                 </div>
                 <div className="onigiri-card p-4 space-y-2">
                   <div className="text-[10px] uppercase opacity-60 font-bold">Verso</div>
                   <div
-                    className="text-sm text-center py-4"
+                    className="relative overflow-hidden isolate [contain:layout_style] text-sm text-center py-4"
                     dangerouslySetInnerHTML={{ __html: sanitizeCardHtml(samplePreview.answerHtml) }}
                   />
                 </div>

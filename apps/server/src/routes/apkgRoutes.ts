@@ -8,7 +8,7 @@ import type { ApkgImportResult } from '@kortex/shared';
 import type { OmusubiDatabase } from '../db.js';
 import { requireAuth } from '../auth.js';
 import { importApkgBuffer, importApkgFromFile } from '../apkg/importer.js';
-import { exportApkgBuffer } from '../apkg/exporter.js';
+import { exportApkgToFile } from '../apkg/exporter.js';
 
 interface ImportJobState {
   jobId: string;
@@ -306,11 +306,21 @@ export async function registerApkgRoutes(
     const user = requireAuth(req, reply);
     if (!user) return;
     const query = (req.query || {}) as { deckId?: string; format?: string };
-    const { buffer, filename } = exportApkgBuffer(db, user.sub, query.deckId);
-    const outName =
-      query.format === 'colpkg' ? filename.replace(/\.apkg$/i, '.colpkg') : filename;
-    reply.header('Content-Type', 'application/octet-stream');
-    reply.header('Content-Disposition', `attachment; filename="${outName}"`);
-    return reply.send(buffer);
+    const { filePath, filename, cleanup } = await exportApkgToFile(db, user.sub, query.deckId);
+    try {
+      const stat = fs.statSync(filePath);
+      const outName =
+        query.format === 'colpkg' ? filename.replace(/\.apkg$/i, '.colpkg') : filename;
+      reply.header('Content-Type', 'application/octet-stream');
+      reply.header('Content-Length', stat.size);
+      reply.header('Content-Disposition', `attachment; filename="${outName}"`);
+      const stream = fs.createReadStream(filePath);
+      stream.once('close', cleanup);
+      stream.once('error', cleanup);
+      return reply.send(stream);
+    } catch (err) {
+      cleanup();
+      throw err;
+    }
   });
 }

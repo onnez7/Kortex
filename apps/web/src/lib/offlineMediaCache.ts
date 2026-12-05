@@ -255,3 +255,52 @@ export async function clearOfflineMediaCache(): Promise<void> {
   await caches.delete(CACHE_NAME).catch(() => {});
   await caches.delete('omusubi-offline-media-v1').catch(() => {});
 }
+
+/**
+ * Hydrates `<img>` elements referencing `/api/media/...` inside a ShadowRoot or Light DOM container
+ * from Cache Storage (so downloaded media renders offline even inside Capacitor/Tauri shells).
+ * Returns a cleanup function that cancels pending reads and revokes created Blob URLs.
+ */
+export function hydrateContainerOfflineMedia(root: ShadowRoot | HTMLElement | null): () => void {
+  if (!root || !isCacheSupported()) return () => undefined;
+  const imgs = Array.from(root.querySelectorAll<HTMLImageElement>('img[src*="/api/media/"]'));
+  if (imgs.length === 0) return () => undefined;
+
+  let cancelled = false;
+  const createdUrls: string[] = [];
+
+  void (async () => {
+    try {
+      const cache = await caches.open(CACHE_NAME);
+      for (const img of imgs) {
+        if (cancelled) break;
+        const src = img.getAttribute('src') || '';
+        const markerIdx = src.indexOf('/api/media/');
+        if (markerIdx < 0) continue;
+        const rawPart = src.slice(markerIdx + '/api/media/'.length).split('?')[0].split('#')[0];
+        const cleanName = safeDecode(rawPart.trim());
+        if (!cleanName) continue;
+        const hit = await cache.match(cacheKeyForFilename(cleanName));
+        if (cancelled || !hit) continue;
+        const blob = await hit.blob();
+        if (cancelled) break;
+        const objectUrl = URL.createObjectURL(blob);
+        createdUrls.push(objectUrl);
+        img.src = objectUrl;
+      }
+    } catch {
+      // Ignore Cache Storage errors; normal img src stays intact
+    }
+  })();
+
+  return () => {
+    cancelled = true;
+    for (const url of createdUrls) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // ignore
+      }
+    }
+  };
+}

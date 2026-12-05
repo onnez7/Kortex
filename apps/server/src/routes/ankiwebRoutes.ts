@@ -8,7 +8,7 @@ import type { AnkiWebSyncStatus } from '@kortex/shared';
 import { getEncryptionSecret, requireAuth } from '../auth.js';
 import { sanitizeMediaFilename, writeFileAtomic, type OmusubiDatabase } from '../db.js';
 import { guessMimeType, importApkgFromFile } from '../apkg/importer.js';
-import { exportApkgBuffer } from '../apkg/exporter.js';
+import { exportApkgToFile } from '../apkg/exporter.js';
 
 /**
  * Minimum cooldown between manual AnkiWeb sync clicks (60 seconds)
@@ -613,9 +613,8 @@ export async function registerAnkiWebRoutes(
       const stagingDir = path.join(db.paths.rootDir, 'ankiweb', user.sub);
       fs.mkdirSync(stagingDir, { recursive: true });
 
-      const exported = exportApkgBuffer(db, user.sub);
       const tempPushApkg = path.join(stagingDir, `push-${Date.now()}.apkg`);
-      fs.writeFileSync(tempPushApkg, exported.buffer);
+      await exportApkgToFile(db, user.sub, undefined, tempPushApkg);
 
       let workerRes: WorkerResponse;
       try {

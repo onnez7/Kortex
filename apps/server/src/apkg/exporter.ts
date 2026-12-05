@@ -1,8 +1,9 @@
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { zipSync, strToU8 } from 'fflate';
+import { Zip, ZipDeflate, ZipPassThrough, strToU8 } from 'fflate';
 import type { OmusubiDatabase } from '../db.js';
 
 function allocateStableNumericId(
@@ -61,15 +62,59 @@ function extractReferencedMediaSet(fieldsList: string[]): Set<string> {
   return referenced;
 }
 
+const PRECOMPRESSED_MEDIA_EXTS = new Set([
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+  '.gif',
+  '.avif',
+  '.mp3',
+  '.ogg',
+  '.opus',
+  '.m4a',
+  '.aac',
+  '.mp4',
+  '.webm',
+]);
+
+async function pushFileStreamToZipEntry(
+  filePath: string,
+  entry: ZipDeflate | ZipPassThrough
+): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const rs = fs.createReadStream(filePath, { highWaterMark: 256 * 1024 });
+    rs.on('data', (chunk) => {
+      try {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        entry.push(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), false);
+      } catch (err) {
+        rs.destroy();
+        reject(err);
+      }
+    });
+    rs.once('end', () => {
+      try {
+        entry.push(new Uint8Array(0), true);
+        resolve();
+      } catch (err) {
+        reject(err);
+      }
+    });
+    rs.once('error', reject);
+  });
+}
+
 /**
  * Exports a deck (or entire collection) as a standard Anki-compatible `.apkg` archive
- * (including cards, notes, FSRS metadata, revlog history, and referenced media).
+ * via streaming ZIP output to disk (avoids loading entire collection + media into RAM).
  */
-export function exportApkgBuffer(
+export async function exportApkgToFile(
   kortexDb: OmusubiDatabase,
   userId: string,
-  deckId?: string
-): { buffer: Buffer; filename: string } {
+  deckId?: string,
+  customOutputPath?: string
+): Promise<{ filePath: string; filename: string; cleanup: () => void }> {
   const allDecks = kortexDb.getDecks(userId).filter((d) => !d.deleted);
   const selectedRoot = deckId ? allDecks.find((d) => d.id === deckId) : undefined;
   if (deckId && !selectedRoot) {
@@ -100,10 +145,10 @@ export function exportApkgBuffer(
     .getRevlogs(userId)
     .filter((r) => cardIdSet.has(r.cardId));
 
-  const tempSqlite = path.join(
-    kortexDb.paths.chunksDir,
-    `export-${Date.now()}-${crypto.randomUUID().slice(0, 8)}.anki2`
-  );
+  const tempId = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
+  const tempSqlite = path.join(kortexDb.paths.chunksDir, `export-${tempId}.anki2`);
+  const outZipPath =
+    customOutputPath || path.join(kortexDb.paths.chunksDir, `export-${tempId}.apkg`);
 
   const nowSecs = Math.floor(Date.now() / 1000);
   const usedDeckIds = new Set<number>([1]);
@@ -178,6 +223,14 @@ export function exportApkgBuffer(
       vers: [],
     };
   });
+
+  const cleanup = () => {
+    try {
+      fs.unlinkSync(outZipPath);
+    } catch {
+      // Ignore cleanup errors
+    }
+  };
 
   try {
     const outDb = new DatabaseSync(tempSqlite);
@@ -263,7 +316,6 @@ export function exportApkgBuffer(
         const queue = c.suspended ? -1 : c.buried ? -2 : c.state;
         let dueVal: number;
         if (c.state === 2) {
-          // Days relative to collection creation (`nowSecs`), preserving overdue negative offsets
           dueVal = Math.round((c.due / 1000 - nowSecs) / 86_400);
         } else if (c.state === 1 || c.state === 3) {
           dueVal = Math.floor(c.due / 1000);
@@ -323,44 +375,112 @@ export function exportApkgBuffer(
       outDb.close();
     }
 
-    const zipEntries: Record<string, Uint8Array> = {
-      'collection.anki2': new Uint8Array(fs.readFileSync(tempSqlite)),
-    };
+    const ws = fs.createWriteStream(outZipPath);
+    const streamPromise = new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const fail = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        ws.destroy();
+        reject(err);
+      };
 
-    // Bundle exact referenced media files (avoids O(N*M) substring false positives)
-    const mediaMap: Record<string, string> = {};
-    const userMediaDir = path.resolve(kortexDb.paths.mediaDir, userId);
-    if (fs.existsSync(userMediaDir)) {
-      const referencedSet = extractReferencedMediaSet(notes.flatMap((n) => n.fields));
-      const manifest = kortexDb.getMediaManifest(userId);
-      let mediaIdx = 0;
-      for (const item of manifest) {
-        if (referencedSet.has(item.filename)) {
-          const fullPath = path.resolve(userMediaDir, item.filename);
-          if (fullPath.startsWith(userMediaDir + path.sep) && fs.existsSync(fullPath)) {
-            zipEntries[String(mediaIdx)] = new Uint8Array(fs.readFileSync(fullPath));
-            mediaMap[String(mediaIdx)] = item.filename;
-            mediaIdx += 1;
-          }
+      ws.once('error', fail);
+      ws.once('finish', () => {
+        if (!settled) {
+          settled = true;
+          resolve();
         }
-      }
-    }
-    zipEntries['media'] = strToU8(JSON.stringify(mediaMap));
+      });
 
-    const zipped = zipSync(zipEntries, { level: 6 });
+      const zip = new Zip((err, chunk, final) => {
+        if (err) {
+          fail(err);
+          return;
+        }
+        if (chunk && chunk.length > 0) {
+          ws.write(chunk);
+        }
+        if (final) {
+          ws.end();
+        }
+      });
+
+      void (async () => {
+        try {
+          const sqliteEntry = new ZipDeflate('collection.anki2', { level: 6 });
+          zip.add(sqliteEntry);
+          await pushFileStreamToZipEntry(tempSqlite, sqliteEntry);
+
+          const mediaMap: Record<string, string> = {};
+          const userMediaDir = path.resolve(kortexDb.paths.mediaDir, userId);
+          if (fs.existsSync(userMediaDir)) {
+            const referencedSet = extractReferencedMediaSet(notes.flatMap((n) => n.fields));
+            const manifest = kortexDb.getMediaManifest(userId);
+            let mediaIdx = 0;
+            for (const item of manifest) {
+              if (!referencedSet.has(item.filename)) continue;
+              const fullPath = path.resolve(userMediaDir, item.filename);
+              if (!fullPath.startsWith(userMediaDir + path.sep) || !fs.existsSync(fullPath)) {
+                continue;
+              }
+              const idxKey = String(mediaIdx);
+              mediaMap[idxKey] = item.filename;
+              mediaIdx += 1;
+
+              const ext = path.extname(item.filename).toLowerCase();
+              const entry = PRECOMPRESSED_MEDIA_EXTS.has(ext)
+                ? new ZipPassThrough(idxKey)
+                : new ZipDeflate(idxKey, { level: 6 });
+              zip.add(entry);
+              await pushFileStreamToZipEntry(fullPath, entry);
+            }
+          }
+
+          const mediaJsonEntry = new ZipDeflate('media', { level: 6 });
+          zip.add(mediaJsonEntry);
+          mediaJsonEntry.push(strToU8(JSON.stringify(mediaMap)), true);
+
+          zip.end();
+        } catch (err) {
+          fail(err);
+        }
+      })();
+    });
+
+    await streamPromise;
+
     const safeDeckSlug = (selectedRoot?.name || 'kortex-collection')
       .replace(/[^a-zA-Z0-9_-]+/g, '_')
       .slice(0, 48);
 
     return {
-      buffer: Buffer.from(zipped),
+      filePath: outZipPath,
       filename: `${safeDeckSlug}.apkg`,
+      cleanup,
     };
+  } catch (err) {
+    cleanup();
+    throw err;
   } finally {
     try {
       fs.unlinkSync(tempSqlite);
     } catch {
       // Ignore cleanup errors
     }
+  }
+}
+
+export async function exportApkgBuffer(
+  kortexDb: OmusubiDatabase,
+  userId: string,
+  deckId?: string
+): Promise<{ buffer: Buffer; filename: string }> {
+  const { filePath, filename, cleanup } = await exportApkgToFile(kortexDb, userId, deckId);
+  try {
+    const buffer = await fsp.readFile(filePath);
+    return { buffer, filename };
+  } finally {
+    cleanup();
   }
 }

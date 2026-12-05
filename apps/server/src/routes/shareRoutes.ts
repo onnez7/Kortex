@@ -16,6 +16,7 @@ export async function registerShareRoutes(
     if (!share) {
       return reply.code(404).send({ error: 'Link de baralho não encontrado ou desativado.' });
     }
+    reply.header('Cache-Control', 'public, max-age=30');
     return { ok: true, share };
   });
 
