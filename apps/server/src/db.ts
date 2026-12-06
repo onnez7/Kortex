@@ -57,6 +57,7 @@ export class OmusubiDatabase {
     string,
     { summary: SharedDeckSummary | null; ownerUserId: string; ownerUsn: number; expiresAt: number }
   >();
+  private tokenVersionCache = new Map<string, number>();
 
   constructor(customRoot?: string, options?: { skipInit?: boolean }) {
     this.paths = ensureDataPaths(customRoot);
@@ -256,12 +257,13 @@ export class OmusubiDatabase {
         email?: string;
         display_name?: string;
         learnhouse_id?: string;
+        token_version?: number;
       }
     | undefined {
     const clean = username.trim().toLowerCase();
     return this.db
       .prepare(
-        "SELECT id, username, password_hash, email, display_name, learnhouse_id FROM users WHERE username = ? OR (email != '' AND lower(email) = ?)"
+        "SELECT id, username, password_hash, email, display_name, learnhouse_id, COALESCE(token_version, 1) AS token_version FROM users WHERE username = ? OR (email != '' AND lower(email) = ?)"
       )
       .get(clean, clean) as
       | {
@@ -271,8 +273,37 @@ export class OmusubiDatabase {
           email?: string;
           display_name?: string;
           learnhouse_id?: string;
+          token_version?: number;
         }
       | undefined;
+  }
+
+  public getUserTokenVersion(userId: string): number | null {
+    const cached = this.tokenVersionCache.get(userId);
+    if (cached !== undefined) return cached;
+    const row = this.db
+      .prepare('SELECT COALESCE(token_version, 1) AS token_version FROM users WHERE id = ?')
+      .get(userId) as { token_version: number } | undefined;
+    if (!row) return null;
+    const tv = Number(row.token_version ?? 1);
+    if (this.tokenVersionCache.size >= 500) {
+      const oldestKey = this.tokenVersionCache.keys().next().value;
+      if (oldestKey) this.tokenVersionCache.delete(oldestKey);
+    }
+    this.tokenVersionCache.set(userId, tv);
+    return tv;
+  }
+
+  public bumpUserTokenVersion(userId: string): number {
+    this.db
+      .prepare('UPDATE users SET token_version = COALESCE(token_version, 1) + 1 WHERE id = ?')
+      .run(userId);
+    const row = this.db
+      .prepare('SELECT COALESCE(token_version, 1) AS token_version FROM users WHERE id = ?')
+      .get(userId) as { token_version: number } | undefined;
+    const nextTv = Number(row?.token_version ?? 2);
+    this.tokenVersionCache.set(userId, nextTv);
+    return nextTv;
   }
 
   public upsertLearnHouseAccount(params: {

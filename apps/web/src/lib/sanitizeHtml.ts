@@ -189,7 +189,6 @@ export function sanitizeCardHtml(rawHtml: string): string {
   if (!rawHtml) return '';
   ensureDomPurifyHooks();
   return DOMPurify.sanitize(rawHtml, {
-    USE_PROFILES: { html: true, svg: true },
     ALLOWED_TAGS: CARD_ALLOWED_TAGS,
     ALLOWED_ATTR: CARD_ALLOWED_ATTR,
     ALLOW_DATA_ATTR: false,

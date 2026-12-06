@@ -1,0 +1,22 @@
+# ==============================================================================
+# Kortex — Exemplo de Reverse Proxy com Caddy v2 para Servidor Dedicado / VPS
+# HTTPS automático via Let's Encrypt, HSTS, upload chunked e streaming .apkg.
+# ==============================================================================
+kortex.seu-dominio.com {
+  encode zstd gzip
+
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    X-Content-Type-Options "nosniff"
+    Referrer-Policy "strict-origin-when-cross-origin"
+    -Server
+  }
+
+  request_body {
+    max_size 150MB
+  }
+
+  reverse_proxy 127.0.0.1:3080 {
+    flush_interval -1
+  }
+}

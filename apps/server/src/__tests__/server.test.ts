@@ -1312,3 +1312,59 @@ test('P2: Fastify JSON Schema validation & Server domain-level settings merge du
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('Fase 1 Security: POST /api/auth/logout-all bumps token_version and immediately revokes active JWTs', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kortex-revocation-test-'));
+  const { app, db } = await createServer({ dataDir: tempDir, logger: false });
+  try {
+    const reg = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: { username: 'session_user', password: 'password123' },
+    });
+    assert.equal(reg.statusCode, 200);
+    const { token: token1 } = reg.json() as { token: string };
+
+    const meBefore = await app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { authorization: `Bearer ${token1}` },
+    });
+    assert.equal(meBefore.statusCode, 200);
+
+    const logoutAll = await app.inject({
+      method: 'POST',
+      url: '/api/auth/logout-all',
+      headers: { authorization: `Bearer ${token1}` },
+    });
+    assert.equal(logoutAll.statusCode, 200);
+    assert.deepEqual(logoutAll.json(), { ok: true, revoked: true });
+
+    const meRevoked = await app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { authorization: `Bearer ${token1}` },
+    });
+    assert.equal(meRevoked.statusCode, 401);
+
+    const login2 = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: 'session_user', password: 'password123' },
+    });
+    assert.equal(login2.statusCode, 200);
+    const { token: token2 } = login2.json() as { token: string };
+    assert.notEqual(token2, token1);
+
+    const meFresh = await app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { authorization: `Bearer ${token2}` },
+    });
+    assert.equal(meFresh.statusCode, 200);
+  } finally {
+    await app.close();
+    db.db.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

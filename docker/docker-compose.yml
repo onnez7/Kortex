@@ -62,6 +62,8 @@ services:
       - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-14}
       - BACKUP_MIN_KEEP=${BACKUP_MIN_KEEP:-3}
       - BACKUP_INTERVAL_SECONDS=${BACKUP_INTERVAL_SECONDS:-86400}
+      - BACKUP_RCLONE_REMOTE=${BACKUP_RCLONE_REMOTE:-}
+      - RCLONE_CONFIG=${RCLONE_CONFIG:-/data/rclone.conf}
     volumes:
       - kortex_data:/data
     logging:

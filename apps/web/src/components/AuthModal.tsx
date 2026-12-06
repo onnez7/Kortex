@@ -7,6 +7,7 @@ import {
   getStoredUsername,
   isPublicWebDeployment,
   loginApi,
+  logoutAllDevicesApi,
   ORIZN_ACADEMY_URL,
   setServerBaseUrl,
 } from '../lib/apiClient.js';
@@ -89,14 +90,33 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 sincronizado automaticamente quando reconectar.
               </div>
             </div>
-            <div className="flex justify-end">
+            <div className="flex flex-wrap justify-end gap-2">
               <button
                 type="button"
+                disabled={loading}
+                onClick={async () => {
+                  setLoading(true);
+                  try {
+                    await logoutAllDevicesApi();
+                    onDisconnected();
+                    onClose();
+                  } finally {
+                    setLoading(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-amber-500/40 text-amber-400 hover:bg-amber-500/15 cursor-pointer disabled:opacity-50"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Encerrar em todos os dispositivos</span>
+              </button>
+              <button
+                type="button"
+                disabled={loading}
                 onClick={() => {
                   onDisconnected();
                   onClose();
                 }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-red-500/40 text-red-400 hover:bg-red-500/15 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-red-500/40 text-red-400 hover:bg-red-500/15 cursor-pointer disabled:opacity-50"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>Sair da conta</span>

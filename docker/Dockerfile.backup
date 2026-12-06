@@ -1,7 +1,7 @@
 # Lightweight dedicated backup sidecar (no runtime apk installs on boot)
 FROM alpine:3.21
 
-RUN apk add --no-cache sqlite zstd tar tzdata && \
+RUN apk add --no-cache sqlite zstd tar tzdata rclone ca-certificates && \
     mkdir -p /data && \
     chown -R 1000:1000 /data
 

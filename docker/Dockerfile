@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.7
 # ==============================================================================
 # Kortex — Multi-stage Production Dockerfile (API + Sync + .apkg + React PWA)
 # Uses Node 24 Bookworm Slim (includes native built-in node:sqlite)
@@ -12,7 +13,8 @@ COPY packages/shared/package.json ./packages/shared/package.json
 COPY apps/server/package.json ./apps/server/package.json
 COPY apps/web/package.json ./apps/web/package.json
 
-RUN pnpm install --frozen-lockfile \
+RUN --mount=type=cache,id=kortex-pnpm,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile \
     --filter @kortex/shared... \
     --filter @kortex/web... \
     --filter @kortex/server...
@@ -37,7 +39,8 @@ COPY pnpm-workspace.yaml pnpm-lock.yaml package.json ./
 COPY packages/shared/package.json ./packages/shared/package.json
 COPY apps/server/package.json ./apps/server/package.json
 
-RUN pnpm install --prod --frozen-lockfile \
+RUN --mount=type=cache,id=kortex-pnpm,target=/root/.local/share/pnpm/store \
+    pnpm install --prod --frozen-lockfile \
     --filter @kortex/shared... \
     --filter @kortex/server...
 
@@ -61,24 +64,26 @@ ENV KORTEX_WEB_DIST=/app/apps/web/dist
 ENV KORTEX_ANKI_PYTHON=/opt/anki-venv/bin/python
 ENV KORTEX_TRUST_PROXY=true
 
-COPY --from=prod-deps /app/package.json /app/pnpm-workspace.yaml ./
-COPY --from=prod-deps /app/node_modules ./node_modules
-COPY --from=prod-deps /app/packages/shared/package.json ./packages/shared/package.json
-COPY --from=prod-deps /app/packages/shared/node_modules ./packages/shared/node_modules
-COPY --from=prod-deps /app/apps/server/package.json ./apps/server/package.json
-COPY --from=prod-deps /app/apps/server/node_modules ./apps/server/node_modules
+# Create empty directories and set ownership BEFORE copying node_modules to avoid slow recursive chown
+RUN mkdir -p /app /data/media /data/backups /data/chunks /data/downloads && \
+    chown -R node:node /app /data
 
-COPY --from=builder /app/packages/shared/dist ./packages/shared/dist
-COPY --from=builder /app/apps/server/dist ./apps/server/dist
-COPY --from=builder /app/apps/server/scripts ./apps/server/scripts
-COPY --from=builder /app/apps/web/dist ./apps/web/dist
+COPY --chown=node:node --from=prod-deps /app/package.json /app/pnpm-workspace.yaml ./
+COPY --chown=node:node --from=prod-deps /app/node_modules ./node_modules
+COPY --chown=node:node --from=prod-deps /app/packages/shared/package.json ./packages/shared/package.json
+COPY --chown=node:node --from=prod-deps /app/packages/shared/node_modules ./packages/shared/node_modules
+COPY --chown=node:node --from=prod-deps /app/apps/server/package.json ./apps/server/package.json
+COPY --chown=node:node --from=prod-deps /app/apps/server/node_modules ./apps/server/node_modules
+
+COPY --chown=node:node --from=builder /app/packages/shared/dist ./packages/shared/dist
+COPY --chown=node:node --from=builder /app/apps/server/dist ./apps/server/dist
+COPY --chown=node:node --from=builder /app/apps/server/scripts ./apps/server/scripts
+COPY --chown=node:node --from=builder /app/apps/web/dist ./apps/web/dist
 
 COPY docker/backup.sh /usr/local/bin/kortex-backup
 COPY docker/restore.sh /usr/local/bin/kortex-restore
 RUN chmod +x /usr/local/bin/kortex-backup /usr/local/bin/kortex-restore && \
-    ln -sf /usr/local/bin/kortex-backup /usr/local/bin/omusubi-backup && \
-    mkdir -p /data/media /data/backups /data/chunks /data/downloads && \
-    chown -R node:node /app /data
+    ln -sf /usr/local/bin/kortex-backup /usr/local/bin/omusubi-backup
 
 USER node
 

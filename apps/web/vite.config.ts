@@ -54,10 +54,24 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: {
       output: {
-        manualChunks: {
-          'vendor-react': ['react', 'react-dom'],
-          'vendor-dexie': ['dexie'],
-          'vendor-lucide': ['lucide-react'],
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('ts-fsrs')) return 'vendor-fsrs';
+            if (id.includes('dompurify')) return 'vendor-purify';
+            if (id.includes('dexie')) return 'vendor-dexie';
+            if (id.includes('lucide-react')) return 'vendor-lucide';
+            if (
+              id.includes(`${'/'}react${'/'}`) ||
+              id.includes(`${'\\'}react${'\\'}`) ||
+              id.includes('react-dom')
+            ) {
+              return 'vendor-react';
+            }
+          }
+          if (id.includes('/packages/shared/') || id.includes('\\packages\\shared\\')) {
+            return 'kortex-shared';
+          }
+          return undefined;
         },
       },
     },

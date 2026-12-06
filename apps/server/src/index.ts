@@ -53,6 +53,8 @@ export async function createServer(
     bodyLimit: 25 * 1024 * 1024, // 25 MB for JSON/sync payloads (chunked APKG overrides to 95 MB)
   });
 
+  app.decorate('kortexDb', db);
+
   app.setErrorHandler((err, req, reply) => {
     req.log.error({ err, url: req.url.split('?')[0] }, 'Unhandled server error');
     const validation = (

@@ -1,0 +1,129 @@
+import 'fake-indexeddb/auto';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { createDefaultUserSettings } from '@kortex/shared';
+import { extractShareCodeFromUrlString, getAppPlatform } from '../lib/nativeBridge.js';
+import {
+  clearLocalSessionData,
+  deleteLocalDeck,
+  ensureLocalInitialized,
+  getDirtyCount,
+  loadLocalSnapshot,
+  localDb,
+  recordLocalReview,
+  saveLocalNote,
+  saveLocalSettings,
+  upsertLocalDeck,
+} from '../lib/offlineStore.js';
+import { extractSafePlainText, sanitizeCardCss, sanitizeCardHtml } from '../lib/sanitizeHtml.js';
+
+describe('Kortex Web Core (XSS Sanitization, Native Bridge & Offline IndexedDB)', () => {
+  beforeEach(async () => {
+    await clearLocalSessionData();
+  });
+
+  it('sanitizeCardHtml & sanitizeCardCss strip scripts, event handlers, dangerous URLs, and Light DOM traps', () => {
+    const dirtyHtml =
+      '<div style="color: #10b981; position: fixed; z-index: 99999; top: 0; background: url(https://evil.test/x.png)">Olá</div>' +
+      '<img src="https://example.com/a.png" onerror="alert(1)" />' +
+      '<a href="javascript:alert(2)" target="_blank">Link</a>' +
+      '<script>window.__hacked = true</script>';
+
+    const cleanHtml = sanitizeCardHtml(dirtyHtml);
+    expect(cleanHtml).not.toContain('<script');
+    expect(cleanHtml).not.toContain('onerror');
+    expect(cleanHtml).not.toContain('javascript:');
+    expect(cleanHtml).not.toContain('position: fixed');
+    expect(cleanHtml).not.toContain('z-index');
+    expect(cleanHtml).not.toContain('url(');
+    expect(cleanHtml).toContain('color: #10b981');
+
+    const safeSvgIo = sanitizeCardHtml(
+      '<svg class="kortex-io-svg" style="position: absolute; top: 10px; left: 5px; z-index: 99"></svg>'
+    );
+    expect(safeSvgIo).toContain('position: absolute');
+    expect(safeSvgIo).toContain('top: 10px');
+    expect(safeSvgIo).not.toContain('z-index');
+
+    const dirtyCss =
+      '@import url("https://evil.test/leak.css"); body { background: url("https://track.test/p.gif"); behavior: url(xss.htc); } </style><script>alert(1)</script>';
+    const cleanCss = sanitizeCardCss(dirtyCss);
+    expect(cleanCss).not.toContain('@import');
+    expect(cleanCss).not.toContain('</style>');
+    expect(cleanCss).not.toContain('behavior');
+    expect(cleanCss).not.toContain('https://track.test');
+
+    expect(extractSafePlainText('<b>Frente</b> &amp; <i>Verso</i>')).toBe('Frente & Verso');
+  });
+
+  it('nativeBridge detects runtime platforms and extracts share codes from web/deep links', () => {
+    expect(getAppPlatform()).toBe('web');
+
+    const w = window as unknown as {
+      __TAURI__?: unknown;
+      Capacitor?: { getPlatform?: () => string; isNativePlatform?: () => boolean };
+    };
+    try {
+      w.__TAURI__ = {};
+      expect(getAppPlatform()).toBe('desktop');
+      delete w.__TAURI__;
+
+      w.Capacitor = { getPlatform: () => 'android', isNativePlatform: () => true };
+      expect(getAppPlatform()).toBe('android');
+    } finally {
+      delete w.__TAURI__;
+      delete w.Capacitor;
+    }
+
+    expect(extractShareCodeFromUrlString('https://anki.orizn.digital/share/sh_abc123')).toBe(
+      'sh_abc123'
+    );
+    expect(extractShareCodeFromUrlString('kortex://share/sh_xyz789')).toBe('sh_xyz789');
+    expect(extractShareCodeFromUrlString('https://anki.orizn.digital/?share=sh_q1')).toBe('sh_q1');
+  });
+
+  it('offlineStore initializes collection, stamps domain timestamps, records FSRS reviews, and cascades deck deletion', async () => {
+    await ensureLocalInitialized();
+    const initialSnap = await loadLocalSnapshot();
+    expect(initialSnap.decks.length).toBeGreaterThanOrEqual(1);
+    expect(initialSnap.cards.length).toBeGreaterThanOrEqual(2);
+
+    const baseSettings = await saveLocalSettings({
+      ...createDefaultUserSettings(),
+      themeName: 'Nord',
+    });
+    const uiTsBefore = baseSettings.sectionUpdatedAt?.ui ?? 0;
+    expect(uiTsBefore).toBeGreaterThan(0);
+
+    // Wait briefly so Date.now() ticks cleanly, then update ONLY profile bio
+    await new Promise((r) => setTimeout(r, 15));
+    const afterProfile = await saveLocalSettings({
+      ...baseSettings,
+      profile: { ...baseSettings.profile!, bio: 'Vitest Offline Bio' },
+    });
+    expect(afterProfile.sectionUpdatedAt?.ui).toBe(uiTsBefore);
+    expect((afterProfile.sectionUpdatedAt?.profile ?? 0)).toBeGreaterThan(uiTsBefore);
+
+    const customDeck = await upsertLocalDeck({ name: 'Medicina::Cardio' });
+    await saveLocalNote({
+      deckId: customDeck.id,
+      notetypeId: 'nt-basic',
+      fields: ['Onda P representa?', 'Despolarização atrial'],
+      tags: ['ecg'],
+    });
+
+    const snapWithCard = await loadLocalSnapshot();
+    const targetCard = snapWithCard.cards.find((c) => c.deckId === customDeck.id);
+    expect(targetCard).toBeDefined();
+
+    const revOutcome = await recordLocalReview(targetCard!, 3, 2400);
+    expect(revOutcome.xpGained).toBeGreaterThan(0);
+    expect(revOutcome.updatedCard.reps).toBe(1);
+    expect(await getDirtyCount()).toBeGreaterThanOrEqual(3);
+
+    await deleteLocalDeck(customDeck.id);
+    const storedDeck = await localDb.decks.get(customDeck.id);
+    const storedCard = await localDb.cards.get(targetCard!.id);
+    expect(storedDeck?.deleted).toBe(true);
+    expect(storedCard?.deleted).toBe(true);
+  });
+});

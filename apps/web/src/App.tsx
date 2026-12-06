@@ -21,23 +21,11 @@ import {
 } from '@kortex/shared';
 import { Sidebar, type ActiveTab } from './components/Sidebar.js';
 import { BentoDashboard } from './components/BentoDashboard.js';
-import { ReviewerScreen } from './components/ReviewerScreen.js';
-import { MobileReviewer } from './components/MobileReviewer.js';
-import { CardEditorModal } from './components/CardEditorModal.js';
 import {
   GlobalPomodoroIsland,
   PomodoroMobileTopBar,
   PomodoroProvider,
 } from './components/GlobalPomodoroIsland.js';
-import { DeckOptionsModal } from './components/DeckOptionsModal.js';
-import { CustomStudyModal } from './components/CustomStudyModal.js';
-import { NotetypeManagerModal } from './components/NotetypeManagerModal.js';
-import { CardInfoModal } from './components/CardInfoModal.js';
-import { CommandPaletteModal } from './components/CommandPaletteModal.js';
-import { ApkgModal } from './components/ApkgModal.js';
-import { DeckIconPickerModal } from './components/DeckIconPickerModal.js';
-import { ShareDeckModal } from './components/ShareDeckModal.js';
-import { SharedDeckImportModal } from './components/SharedDeckImportModal.js';
 import { AuthModal } from './components/AuthModal.js';
 import {
   CreateDeckModal,
@@ -45,6 +33,44 @@ import {
   RenameDeckModal,
 } from './components/DeckModals.js';
 import { WebAuthGate } from './components/WebAuthGate.js';
+
+// Code-split study reviewers, secondary views, and heavy modals so initial mobile JS load stays fast
+const ReviewerScreen = lazy(() =>
+  import('./components/ReviewerScreen.js').then((m) => ({ default: m.ReviewerScreen }))
+);
+const MobileReviewer = lazy(() =>
+  import('./components/MobileReviewer.js').then((m) => ({ default: m.MobileReviewer }))
+);
+const CardEditorModal = lazy(() =>
+  import('./components/CardEditorModal.js').then((m) => ({ default: m.CardEditorModal }))
+);
+const DeckOptionsModal = lazy(() =>
+  import('./components/DeckOptionsModal.js').then((m) => ({ default: m.DeckOptionsModal }))
+);
+const CustomStudyModal = lazy(() =>
+  import('./components/CustomStudyModal.js').then((m) => ({ default: m.CustomStudyModal }))
+);
+const NotetypeManagerModal = lazy(() =>
+  import('./components/NotetypeManagerModal.js').then((m) => ({ default: m.NotetypeManagerModal }))
+);
+const CardInfoModal = lazy(() =>
+  import('./components/CardInfoModal.js').then((m) => ({ default: m.CardInfoModal }))
+);
+const CommandPaletteModal = lazy(() =>
+  import('./components/CommandPaletteModal.js').then((m) => ({ default: m.CommandPaletteModal }))
+);
+const ApkgModal = lazy(() =>
+  import('./components/ApkgModal.js').then((m) => ({ default: m.ApkgModal }))
+);
+const DeckIconPickerModal = lazy(() =>
+  import('./components/DeckIconPickerModal.js').then((m) => ({ default: m.DeckIconPickerModal }))
+);
+const ShareDeckModal = lazy(() =>
+  import('./components/ShareDeckModal.js').then((m) => ({ default: m.ShareDeckModal }))
+);
+const SharedDeckImportModal = lazy(() =>
+  import('./components/SharedDeckImportModal.js').then((m) => ({ default: m.SharedDeckImportModal }))
+);
 
 // Code-split heavy secondary views so initial mobile JS load stays fast
 const DownloadsPage = lazy(() =>
@@ -803,112 +829,120 @@ export const App: React.FC = () => {
     >
       {studyDeckId !== undefined || virtualStudyCardIds !== null ? (
         <div className="flex-1">
-          {(settings.mobileSettings?.useMobileReviewer ?? true) &&
-          isMobileViewport &&
-          !forceClassicReviewer ? (
-            <MobileReviewer
-              queue={studyQueueState.queue}
-              queueCounts={studyQueueState.counts}
-              activeDeckConfig={studyQueueState.activeConfig}
-              decks={decks}
-              notes={notes}
-              notetypes={notetypes}
-              settings={settings}
-              isDark={isDark}
-              onExit={() => {
-                setStudyDeckId(undefined);
-                setVirtualStudyCardIds(null);
-                setForceClassicReviewer(false);
-                void refreshFromLocal();
-                if (getAuthToken()) void handleSync(false);
-              }}
-              onAnswer={handleStudyAnswer}
-              canUndo={Boolean(undoState)}
-              onUndoLast={async () => {
-                if (!undoState) return;
-                await undoLocalReview(undoState.card, undoState.reviewLogId);
-                setUndoState(null);
-                await refreshFromLocal();
-              }}
-              onCardAction={async (card, action) => {
-                await updateLocalCardAction(card.id, action);
-                await refreshFromLocal();
-              }}
-              onOpenCardInfo={(card) => setCardInfoTarget(card)}
-              onEditNote={(note) => {
-                const noteCard = cards.find((c) => !c.deleted && c.noteId === note.id);
-                setEditorInitialDeckId(noteCard?.deckId);
-                setEditingNote(note);
-                setEditorOpen(true);
-              }}
-              onUpdateSettings={async (next) => {
-                const saved = await saveLocalSettings(next);
-                setSettings(saved);
-              }}
-              onSwitchToClassicReviewer={() => setForceClassicReviewer(true)}
-            />
-          ) : (
-            <ReviewerScreen
-              queue={studyQueueState.queue}
-              queueCounts={studyQueueState.counts}
-              activeDeckConfig={studyQueueState.activeConfig}
-              decks={decks}
-              notes={notes}
-              notetypes={notetypes}
-              settings={settings}
-              studiedTodayTotal={stats.studiedToday}
-              onExit={() => {
-                setStudyDeckId(undefined);
-                setVirtualStudyCardIds(null);
-                setForceClassicReviewer(false);
-                void refreshFromLocal();
-                if (getAuthToken()) void handleSync(false);
-              }}
-              onAnswer={handleStudyAnswer}
-              onUnlockAchievement={async (achId) => {
-                if (settings.gamification.achievementsEarned.includes(achId)) return;
-                const saved = await saveLocalSettings({
-                  ...settings,
-                  gamification: {
-                    ...settings.gamification,
-                    achievementsEarned: [...settings.gamification.achievementsEarned, achId],
-                  },
-                });
-                setSettings(saved);
-              }}
-              onToggleGlobalPomodoro={() => setPomoShowTrigger((n) => n + 1)}
-              canUndo={Boolean(undoState)}
-              onUndoLast={async () => {
-                if (!undoState) return;
-                await undoLocalReview(undoState.card, undoState.reviewLogId);
-                setUndoState(null);
-                await refreshFromLocal();
-              }}
-              onCardAction={async (card, action) => {
-                await updateLocalCardAction(card.id, action);
-                await refreshFromLocal();
-              }}
-              onNoteAction={async (noteId, action) => {
-                await applyNoteSiblingsActionLocal(noteId, action);
-                await refreshFromLocal();
-              }}
-              onOpenCardInfo={(card) => setCardInfoTarget(card)}
-              onEditNote={(note) => {
-                const noteCard = cards.find((c) => !c.deleted && c.noteId === note.id);
-                setEditorInitialDeckId(noteCard?.deckId);
-                setEditingNote(note);
-                setEditorOpen(true);
-              }}
-              onDeleteNote={async (noteId) => {
-                await deleteLocalNote(noteId);
-                await refreshFromLocal();
-              }}
-              onQuickHashiNote={async (title, content, cardId, deckId) => {
-                await upsertLocalHashiNote({ title, content, cardId, deckId });
-                await refreshFromLocal();
-              }}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center p-8 text-xs opacity-65">
+                Carregando revisor...
+              </div>
+            }
+          >
+            {(settings.mobileSettings?.useMobileReviewer ?? true) &&
+            isMobileViewport &&
+            !forceClassicReviewer ? (
+              <MobileReviewer
+                queue={studyQueueState.queue}
+                queueCounts={studyQueueState.counts}
+                activeDeckConfig={studyQueueState.activeConfig}
+                decks={decks}
+                notes={notes}
+                notetypes={notetypes}
+                settings={settings}
+                isDark={isDark}
+                onExit={() => {
+                  setStudyDeckId(undefined);
+                  setVirtualStudyCardIds(null);
+                  setForceClassicReviewer(false);
+                  void refreshFromLocal();
+                  if (getAuthToken()) void handleSync(false);
+                }}
+                onAnswer={handleStudyAnswer}
+                canUndo={Boolean(undoState)}
+                onUndoLast={async () => {
+                  if (!undoState) return;
+                  await undoLocalReview(undoState.card, undoState.reviewLogId);
+                  setUndoState(null);
+                  await refreshFromLocal();
+                }}
+                onCardAction={async (card, action) => {
+                  await updateLocalCardAction(card.id, action);
+                  await refreshFromLocal();
+                }}
+                onOpenCardInfo={(card) => setCardInfoTarget(card)}
+                onEditNote={(note) => {
+                  const noteCard = cards.find((c) => !c.deleted && c.noteId === note.id);
+                  setEditorInitialDeckId(noteCard?.deckId);
+                  setEditingNote(note);
+                  setEditorOpen(true);
+                }}
+                onUpdateSettings={async (next) => {
+                  const saved = await saveLocalSettings(next);
+                  setSettings(saved);
+                }}
+                onSwitchToClassicReviewer={() => setForceClassicReviewer(true)}
+              />
+            ) : (
+              <ReviewerScreen
+                queue={studyQueueState.queue}
+                queueCounts={studyQueueState.counts}
+                activeDeckConfig={studyQueueState.activeConfig}
+                decks={decks}
+                notes={notes}
+                notetypes={notetypes}
+                settings={settings}
+                studiedTodayTotal={stats.studiedToday}
+                onExit={() => {
+                  setStudyDeckId(undefined);
+                  setVirtualStudyCardIds(null);
+                  setForceClassicReviewer(false);
+                  void refreshFromLocal();
+                  if (getAuthToken()) void handleSync(false);
+                }}
+                onAnswer={handleStudyAnswer}
+                onUnlockAchievement={async (achId) => {
+                  if (settings.gamification.achievementsEarned.includes(achId)) return;
+                  const saved = await saveLocalSettings({
+                    ...settings,
+                    gamification: {
+                      ...settings.gamification,
+                      achievementsEarned: [...settings.gamification.achievementsEarned, achId],
+                    },
+                  });
+                  setSettings(saved);
+                }}
+                onToggleGlobalPomodoro={() => setPomoShowTrigger((n) => n + 1)}
+                canUndo={Boolean(undoState)}
+                onUndoLast={async () => {
+                  if (!undoState) return;
+                  await undoLocalReview(undoState.card, undoState.reviewLogId);
+                  setUndoState(null);
+                  await refreshFromLocal();
+                }}
+                onCardAction={async (card, action) => {
+                  await updateLocalCardAction(card.id, action);
+                  await refreshFromLocal();
+                }}
+                onNoteAction={async (noteId, action) => {
+                  await applyNoteSiblingsActionLocal(noteId, action);
+                  await refreshFromLocal();
+                }}
+                onOpenCardInfo={(card) => setCardInfoTarget(card)}
+                onEditNote={(note) => {
+                  const noteCard = cards.find((c) => !c.deleted && c.noteId === note.id);
+                  setEditorInitialDeckId(noteCard?.deckId);
+                  setEditingNote(note);
+                  setEditorOpen(true);
+                }}
+                onDeleteNote={async (noteId) => {
+                  await deleteLocalNote(noteId);
+                  await refreshFromLocal();
+                }}
+                onQuickHashiNote={async (title, content, cardId, deckId) => {
+                  await upsertLocalHashiNote({ title, content, cardId, deckId });
+                  await refreshFromLocal();
+                }}
+              />
+            )}
+          </Suspense>
         </div>
       ) : (
         <>
@@ -1323,152 +1357,166 @@ export const App: React.FC = () => {
         }}
       />
 
-      <CardEditorModal
-        isOpen={editorOpen}
-        onClose={() => setEditorOpen(false)}
-        decks={decks}
-        notetypes={notetypes}
-        notes={notes}
-        initialDeckId={editorInitialDeckId}
-        editingNote={editingNote}
-        onOpenManageNotetypes={() => setNotetypeMgrOpen(true)}
-        onSave={async (payload) => {
-          await saveLocalNote(payload);
-          await refreshFromLocal();
-          if (getAuthToken()) void handleSync(false);
-        }}
-      />
-
-      <DeckOptionsModal
-        isOpen={deckOptionsTarget !== undefined}
-        onClose={() => setDeckOptionsTarget(undefined)}
-        deck={deckOptionsTarget || null}
-        decks={decks}
-        cards={cards}
-        revlogs={revlogs}
-        deckConfigs={deckConfigs}
-        onSavePreset={async (preset, assignDeckId) => {
-          await upsertLocalDeckConfig(preset);
-          if (assignDeckId) {
-            const d = decks.find((x) => x.id === assignDeckId);
-            if (d) await upsertLocalDeck({ ...d, presetId: preset.id });
-          }
-          await refreshFromLocal();
-        }}
-        onDeletePreset={async (presetId) => {
-          await deleteLocalDeckConfig(presetId);
-          await refreshFromLocal();
-        }}
-        onApplyToSubdecks={async (rootDeckName, presetId) => {
-          await applyPresetToSubdecksLocal(rootDeckName, presetId);
-          await refreshFromLocal();
-        }}
-        onSaveDeckOverrides={async (updatedDeck) => {
-          await upsertLocalDeck(updatedDeck);
-          await refreshFromLocal();
-        }}
-      />
-
-      <CustomStudyModal
-        isOpen={customStudyTarget !== undefined}
-        onClose={() => setCustomStudyTarget(undefined)}
-        sourceDeck={customStudyTarget || null}
-        notes={notes}
-        onIncreaseTodayLimits={async (deck, extraNew, extraRev) => {
-          const todayStr = getStudyDayDateString(
-            Date.now(),
-            settings.gamification.dayRolloverHour ?? 4
-          );
-          await upsertLocalDeck({
-            ...deck,
-            todayNewLimitOverride:
-              extraNew > 0
-                ? { date: todayStr, limit: (deck.newLimitPerDay || 25) + extraNew }
-                : deck.todayNewLimitOverride,
-            todayReviewLimitOverride:
-              extraRev > 0
-                ? { date: todayStr, limit: (deck.reviewLimitPerDay || 200) + extraRev }
-                : deck.todayReviewLimitOverride,
-          });
-          await refreshFromLocal();
-        }}
-        onCreateOrRebuildFilteredDeck={async (params) => {
-          const created = await createOrRebuildFilteredDeckLocal(params);
-          await refreshFromLocal();
-          return created;
-        }}
-        onStartStudy={(id) => setStudyDeckId(id)}
-      />
-
-      <NotetypeManagerModal
-        isOpen={notetypeMgrOpen}
-        onClose={() => setNotetypeMgrOpen(false)}
-        notetypes={notetypes}
-        onSaveNotetype={async (nt) => {
-          await upsertLocalNotetype(nt);
-          await refreshFromLocal();
-        }}
-        onDeleteNotetype={async (id) => {
-          await deleteLocalNotetype(id);
-          await refreshFromLocal();
-        }}
-        onCleanupEmptyCards={async () => {
-          const cnt = await cleanupEmptyCardsLocal();
-          await refreshFromLocal();
-          return cnt;
-        }}
-      />
-
-      <CardInfoModal
-        card={cardInfoTarget}
-        onClose={() => setCardInfoTarget(null)}
-        notes={notes}
-        decks={decks}
-        notetypes={notetypes}
-        revlogs={revlogs}
-      />
-
-      <CommandPaletteModal
-        isOpen={cmdPaletteOpen}
-        onClose={() => setCmdPaletteOpen(false)}
-        decks={decks}
-        onStartStudy={(id) => setStudyDeckId(id ?? null)}
-        onSelectDeckOverview={(id) => {
-          setActiveTab('dashboard');
-          setSelectedDeckId(id);
-        }}
-        onOpenDeckOptions={(d) => setDeckOptionsTarget(d)}
-        onOpenAddCard={() => {
-          setEditingNote(null);
-          setEditorOpen(true);
-        }}
-        onOpenSettings={() => setSettingsOpen(true)}
-        onOpenStats={() => setActiveTab('stats')}
-        onOpenBrowser={() => setActiveTab('browser')}
-        onOpenPrepStation={() => setActiveTab('prep')}
-        onOpenGames={() => setActiveTab('games')}
-      />
-
-      <ApkgModal
-        isOpen={apkgOpen}
-        onClose={() => setApkgOpen(false)}
-        decks={decks}
-        notetypes={notetypes}
-        pendingDesktopFile={pendingDesktopApkgFile}
-        onClearPendingDesktopFile={() => setPendingDesktopApkgFile(null)}
-        onBeforeImport={async () => {
-          if (getAuthToken()) await handleSync(false);
-        }}
-        onImportComplete={async () => {
-          await handleSync(true);
-        }}
-        onRequireAuth={() => {
-          setApkgOpen(false);
-          setAuthOpen(true);
-        }}
-      />
-
       <Suspense fallback={null}>
+        {editorOpen && (
+          <CardEditorModal
+            isOpen={editorOpen}
+            onClose={() => setEditorOpen(false)}
+            decks={decks}
+            notetypes={notetypes}
+            notes={notes}
+            initialDeckId={editorInitialDeckId}
+            editingNote={editingNote}
+            onOpenManageNotetypes={() => setNotetypeMgrOpen(true)}
+            onSave={async (payload) => {
+              await saveLocalNote(payload);
+              await refreshFromLocal();
+              if (getAuthToken()) void handleSync(false);
+            }}
+          />
+        )}
+
+        {deckOptionsTarget !== undefined && (
+          <DeckOptionsModal
+            isOpen={deckOptionsTarget !== undefined}
+            onClose={() => setDeckOptionsTarget(undefined)}
+            deck={deckOptionsTarget || null}
+            decks={decks}
+            cards={cards}
+            revlogs={revlogs}
+            deckConfigs={deckConfigs}
+            onSavePreset={async (preset, assignDeckId) => {
+              await upsertLocalDeckConfig(preset);
+              if (assignDeckId) {
+                const d = decks.find((x) => x.id === assignDeckId);
+                if (d) await upsertLocalDeck({ ...d, presetId: preset.id });
+              }
+              await refreshFromLocal();
+            }}
+            onDeletePreset={async (presetId) => {
+              await deleteLocalDeckConfig(presetId);
+              await refreshFromLocal();
+            }}
+            onApplyToSubdecks={async (rootDeckName, presetId) => {
+              await applyPresetToSubdecksLocal(rootDeckName, presetId);
+              await refreshFromLocal();
+            }}
+            onSaveDeckOverrides={async (updatedDeck) => {
+              await upsertLocalDeck(updatedDeck);
+              await refreshFromLocal();
+            }}
+          />
+        )}
+
+        {customStudyTarget !== undefined && (
+          <CustomStudyModal
+            isOpen={customStudyTarget !== undefined}
+            onClose={() => setCustomStudyTarget(undefined)}
+            sourceDeck={customStudyTarget || null}
+            notes={notes}
+            onIncreaseTodayLimits={async (deck, extraNew, extraRev) => {
+              const todayStr = getStudyDayDateString(
+                Date.now(),
+                settings.gamification.dayRolloverHour ?? 4
+              );
+              await upsertLocalDeck({
+                ...deck,
+                todayNewLimitOverride:
+                  extraNew > 0
+                    ? { date: todayStr, limit: (deck.newLimitPerDay || 25) + extraNew }
+                    : deck.todayNewLimitOverride,
+                todayReviewLimitOverride:
+                  extraRev > 0
+                    ? { date: todayStr, limit: (deck.reviewLimitPerDay || 200) + extraRev }
+                    : deck.todayReviewLimitOverride,
+              });
+              await refreshFromLocal();
+            }}
+            onCreateOrRebuildFilteredDeck={async (params) => {
+              const created = await createOrRebuildFilteredDeckLocal(params);
+              await refreshFromLocal();
+              return created;
+            }}
+            onStartStudy={(id) => setStudyDeckId(id)}
+          />
+        )}
+
+        {notetypeMgrOpen && (
+          <NotetypeManagerModal
+            isOpen={notetypeMgrOpen}
+            onClose={() => setNotetypeMgrOpen(false)}
+            notetypes={notetypes}
+            onSaveNotetype={async (nt) => {
+              await upsertLocalNotetype(nt);
+              await refreshFromLocal();
+            }}
+            onDeleteNotetype={async (id) => {
+              await deleteLocalNotetype(id);
+              await refreshFromLocal();
+            }}
+            onCleanupEmptyCards={async () => {
+              const cnt = await cleanupEmptyCardsLocal();
+              await refreshFromLocal();
+              return cnt;
+            }}
+          />
+        )}
+
+        {cardInfoTarget !== null && (
+          <CardInfoModal
+            card={cardInfoTarget}
+            onClose={() => setCardInfoTarget(null)}
+            notes={notes}
+            decks={decks}
+            notetypes={notetypes}
+            revlogs={revlogs}
+          />
+        )}
+
+        {cmdPaletteOpen && (
+          <CommandPaletteModal
+            isOpen={cmdPaletteOpen}
+            onClose={() => setCmdPaletteOpen(false)}
+            decks={decks}
+            onStartStudy={(id) => setStudyDeckId(id ?? null)}
+            onSelectDeckOverview={(id) => {
+              setActiveTab('dashboard');
+              setSelectedDeckId(id);
+            }}
+            onOpenDeckOptions={(d) => setDeckOptionsTarget(d)}
+            onOpenAddCard={() => {
+              setEditingNote(null);
+              setEditorOpen(true);
+            }}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenStats={() => setActiveTab('stats')}
+            onOpenBrowser={() => setActiveTab('browser')}
+            onOpenPrepStation={() => setActiveTab('prep')}
+            onOpenGames={() => setActiveTab('games')}
+          />
+        )}
+
+        {apkgOpen && (
+          <ApkgModal
+            isOpen={apkgOpen}
+            onClose={() => setApkgOpen(false)}
+            decks={decks}
+            notetypes={notetypes}
+            pendingDesktopFile={pendingDesktopApkgFile}
+            onClearPendingDesktopFile={() => setPendingDesktopApkgFile(null)}
+            onBeforeImport={async () => {
+              if (getAuthToken()) await handleSync(false);
+            }}
+            onImportComplete={async () => {
+              await handleSync(true);
+            }}
+            onRequireAuth={() => {
+              setApkgOpen(false);
+              setAuthOpen(true);
+            }}
+          />
+        )}
+
         {settingsOpen && (
           <SettingsModal
             isOpen={settingsOpen}
@@ -1493,6 +1541,66 @@ export const App: React.FC = () => {
             }}
           />
         )}
+
+        {iconPickerDeck !== null && (
+          <DeckIconPickerModal
+            deck={iconPickerDeck}
+            onClose={() => setIconPickerDeck(null)}
+            onSaveIcon={async (deck, icon) => {
+              await upsertLocalDeck({ ...deck, icon });
+              await refreshFromLocal();
+            }}
+          />
+        )}
+
+        {Boolean(shareDeckTarget) && (
+          <ShareDeckModal
+            open={Boolean(shareDeckTarget)}
+            deck={shareDeckTarget}
+            allDecks={decks}
+            isAuthenticated={isAuthenticated}
+            onSyncBeforeShare={async () => {
+              if (getAuthToken()) await handleSync(false);
+            }}
+            onOpenAuth={() => {
+              setShareDeckTarget(null);
+              setAuthOpen(true);
+            }}
+            onClose={() => setShareDeckTarget(null)}
+          />
+        )}
+
+        {Boolean(incomingShareCode) && (
+          <SharedDeckImportModal
+            open={Boolean(incomingShareCode)}
+            share={incomingSharePreview}
+            loadingPreview={incomingShareLoading}
+            previewError={incomingShareError}
+            onSyncAfterImport={async () => {
+              await handleSync(true);
+            }}
+            onOpenDeck={(deckId) => {
+              setActiveTab('dashboard');
+              setSelectedDeckId(deckId);
+            }}
+            onStartStudy={(deckId) => {
+              setVirtualStudyCardIds(null);
+              setStudyDeckId(deckId);
+            }}
+            onClose={() => {
+              setIncomingShareCode(null);
+              setIncomingSharePreview(null);
+              setIncomingShareError(null);
+              if (
+                typeof window !== 'undefined' &&
+                (window.location.pathname.startsWith('/share/') ||
+                  new URLSearchParams(window.location.search).has('share'))
+              ) {
+                window.history.replaceState({}, '', '/');
+              }
+            }}
+          />
+        )}
       </Suspense>
 
       <AuthModal
@@ -1506,30 +1614,6 @@ export const App: React.FC = () => {
         onDisconnected={() => void handleLogout({ skipConfirm: true })}
       />
 
-      <DeckIconPickerModal
-        deck={iconPickerDeck}
-        onClose={() => setIconPickerDeck(null)}
-        onSaveIcon={async (deck, icon) => {
-          await upsertLocalDeck({ ...deck, icon });
-          await refreshFromLocal();
-        }}
-      />
-
-      <ShareDeckModal
-        open={Boolean(shareDeckTarget)}
-        deck={shareDeckTarget}
-        allDecks={decks}
-        isAuthenticated={isAuthenticated}
-        onSyncBeforeShare={async () => {
-          if (getAuthToken()) await handleSync(false);
-        }}
-        onOpenAuth={() => {
-          setShareDeckTarget(null);
-          setAuthOpen(true);
-        }}
-        onClose={() => setShareDeckTarget(null)}
-      />
-
       <DeleteDeckConfirmModal
         deck={pendingDeleteDeck}
         onClose={() => setPendingDeleteDeck(null)}
@@ -1539,36 +1623,6 @@ export const App: React.FC = () => {
           await deleteLocalDeck(target.id);
           await refreshFromLocal();
           if (getAuthToken()) void handleSync(false);
-        }}
-      />
-
-      <SharedDeckImportModal
-        open={Boolean(incomingShareCode)}
-        share={incomingSharePreview}
-        loadingPreview={incomingShareLoading}
-        previewError={incomingShareError}
-        onSyncAfterImport={async () => {
-          await handleSync(true);
-        }}
-        onOpenDeck={(deckId) => {
-          setActiveTab('dashboard');
-          setSelectedDeckId(deckId);
-        }}
-        onStartStudy={(deckId) => {
-          setVirtualStudyCardIds(null);
-          setStudyDeckId(deckId);
-        }}
-        onClose={() => {
-          setIncomingShareCode(null);
-          setIncomingSharePreview(null);
-          setIncomingShareError(null);
-          if (
-            typeof window !== 'undefined' &&
-            (window.location.pathname.startsWith('/share/') ||
-              new URLSearchParams(window.location.search).has('share'))
-          ) {
-            window.history.replaceState({}, '', '/');
-          }
         }}
       />
       </div>

@@ -70,7 +70,12 @@ export async function registerAuthRoutes(
       !localUser.learnhouse_id &&
       verifyPassword(body.password, localUser.password_hash)
     ) {
-      const token = signJwt(localUser.id, localUser.username);
+      const token = signJwt(
+        localUser.id,
+        localUser.username,
+        365,
+        localUser.token_version ?? 1
+      );
       reply.header('Set-Cookie', buildSessionCookie(req, token));
       return {
         token,
@@ -90,7 +95,8 @@ export async function registerAuthRoutes(
         ...lh.profile,
         passwordPlain: body.password,
       });
-      const token = signJwt(synced.id, synced.username);
+      const tv = db.getUserTokenVersion(synced.id) ?? 1;
+      const token = signJwt(synced.id, synced.username, 365, tv);
       reply.header('Set-Cookie', buildSessionCookie(req, token));
       return {
         token,
@@ -110,7 +116,12 @@ export async function registerAuthRoutes(
       localUser.learnhouse_id &&
       verifyPassword(body.password, localUser.password_hash)
     ) {
-      const token = signJwt(localUser.id, localUser.username);
+      const token = signJwt(
+        localUser.id,
+        localUser.username,
+        365,
+        localUser.token_version ?? 1
+      );
       reply.header('Set-Cookie', buildSessionCookie(req, token));
       return {
         token,
@@ -141,6 +152,17 @@ export async function registerAuthRoutes(
       `omusubi_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`,
     ]);
     return { ok: true };
+  });
+
+  app.post('/api/auth/logout-all', async (req, reply) => {
+    const user = requireAuth(req, reply);
+    if (!user) return;
+    db.bumpUserTokenVersion(user.sub);
+    reply.header('Set-Cookie', [
+      buildSessionCookie(req, '', 0),
+      `omusubi_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`,
+    ]);
+    return { ok: true, revoked: true };
   });
 
   app.post('/api/auth/register', { schema: authRegisterSchema }, async (req, reply) => {
@@ -174,7 +196,8 @@ export async function registerAuthRoutes(
         ...lh.profile,
         passwordPlain: body.password,
       });
-      const token = signJwt(synced.id, synced.username);
+      const tv = db.getUserTokenVersion(synced.id) ?? 1;
+      const token = signJwt(synced.id, synced.username, 365, tv);
       reply.header('Set-Cookie', buildSessionCookie(req, token));
       return {
         token,
@@ -196,7 +219,8 @@ export async function registerAuthRoutes(
       return reply.code(409).send({ error: 'Este nome de usuário já existe.' });
     }
     const created = db.createUserWithStarterPack(body.username, body.password);
-    const token = signJwt(created.id, created.username);
+    const tv = db.getUserTokenVersion(created.id) ?? 1;
+    const token = signJwt(created.id, created.username, 365, tv);
     reply.header('Set-Cookie', buildSessionCookie(req, token));
     return { token, user: created };
   });

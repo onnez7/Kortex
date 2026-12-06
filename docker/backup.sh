@@ -48,6 +48,20 @@ mv "${TMP_ARCHIVE}" "${ARCHIVE}"
 rm -f "${TMP_SQLITE}" "${TMP_TAR}"
 echo "[Kortex Backup] Snapshot verificado e salvo em ${ARCHIVE}"
 
+# 3b. Optional offsite sync via rclone (R2, Backblaze B2, S3, Google Drive)
+if [ -n "${BACKUP_RCLONE_REMOTE:-}" ] && command -v rclone >/dev/null 2>&1; then
+  RCLONE_CFG="${RCLONE_CONFIG:-${DATA_DIR}/rclone.conf}"
+  if [ -f "${RCLONE_CFG}" ]; then
+    if rclone --config "${RCLONE_CFG}" copy "${ARCHIVE}" "${BACKUP_RCLONE_REMOTE}" --transfers=1 --retries=3; then
+      echo "[Kortex Backup] Snapshot enviado para offsite (${BACKUP_RCLONE_REMOTE})"
+    else
+      echo "[Kortex Backup] AVISO: falha no upload offsite para ${BACKUP_RCLONE_REMOTE} (backup local preservado)" >&2
+    fi
+  else
+    echo "[Kortex Backup] AVISO: BACKUP_RCLONE_REMOTE definido, mas ${RCLONE_CFG} não encontrado." >&2
+  fi
+fi
+
 # 4. Prune old archives while ALWAYS keeping at least the latest MIN_KEEP snapshots
 COUNT=0
 for f in $(ls -1t "${BACKUP_DIR}"/kortex-full-*.tar.zst "${BACKUP_DIR}"/omusubi-full-*.tar.zst 2>/dev/null || true); do

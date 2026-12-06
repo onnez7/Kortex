@@ -40,6 +40,7 @@ export interface AuthTokenPayload {
   sub: string;
   username: string;
   exp: number;
+  tv?: number;
 }
 
 export function hashPassword(password: string): string {
@@ -67,12 +68,18 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   }
 }
 
-export function signJwt(userId: string, username: string, ttlDays = 365): string {
+export function signJwt(
+  userId: string,
+  username: string,
+  ttlDays = 365,
+  tokenVersion = 1
+): string {
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
   const payload: AuthTokenPayload = {
     sub: userId,
     username,
     exp: Math.floor(Date.now() / 1000) + ttlDays * 86_400,
+    tv: tokenVersion,
   };
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const sig = crypto
@@ -171,6 +178,17 @@ export function requireAuth(req: FastifyRequest, reply: FastifyReply): AuthToken
   if (!user) {
     reply.code(401).send({ error: 'Não autenticado. Faça login para sincronizar.' });
     return null;
+  }
+  const serverWithDb = req.server as unknown as {
+    kortexDb?: { getUserTokenVersion: (userId: string) => number | null };
+  };
+  if (serverWithDb?.kortexDb) {
+    const currentTv = serverWithDb.kortexDb.getUserTokenVersion(user.sub);
+    const tokenTv = typeof user.tv === 'number' ? user.tv : 1;
+    if (currentTv === null || tokenTv !== currentTv) {
+      reply.code(401).send({ error: 'Sessão expirada ou revogada. Faça login novamente.' });
+      return null;
+    }
   }
   return user;
 }

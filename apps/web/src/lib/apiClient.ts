@@ -119,6 +119,22 @@ export async function logoutApi(): Promise<void> {
   }
 }
 
+export async function logoutAllDevicesApi(): Promise<void> {
+  const base = getServerBaseUrl();
+  const token = getAuthToken();
+  try {
+    await fetch(`${base}/api/auth/logout-all`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      credentials: 'include',
+    });
+  } catch {
+    // Ignore network error so local session cleanup always succeeds
+  } finally {
+    clearAuthSession();
+  }
+}
+
 export function getMediaBaseUrl(): string {
   const base = getServerBaseUrl();
   return `${base}/api/media`;

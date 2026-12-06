@@ -254,6 +254,7 @@ const COLUMN_MIGRATIONS: ReadonlyArray<[table: string, column: string, definitio
   ['users', 'display_name', "TEXT NOT NULL DEFAULT ''"],
   ['users', 'learnhouse_id', "TEXT NOT NULL DEFAULT ''"],
   ['users', 'avatar_url', "TEXT NOT NULL DEFAULT ''"],
+  ['users', 'token_version', 'INTEGER NOT NULL DEFAULT 1'],
 ];
 
 function ensureColumn(db: DatabaseSync, table: string, column: string, definition: string): void {
