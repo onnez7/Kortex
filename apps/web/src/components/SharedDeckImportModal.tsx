@@ -74,13 +74,13 @@ export const SharedDeckImportModal: React.FC<SharedDeckImportModalProps> = ({
           <div className="flex items-center gap-2.5">
             <div
               className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-              style={{ background: 'var(--accent)', color: '#fff' }}
+              style={{ background: 'var(--accent-color)', color: 'var(--accent-fg)' }}
             >
               <Download className="w-4 h-4" />
             </div>
             <div>
               <h2 className="text-base font-bold">Baralho Compartilhado</h2>
-              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+              <p className="text-xs" style={{ color: 'var(--fg-subtle)' }}>
                 Adicione diretamente na sua conta para estudar
               </p>
             </div>
@@ -98,8 +98,8 @@ export const SharedDeckImportModal: React.FC<SharedDeckImportModalProps> = ({
         <div className="p-5 space-y-4">
           {loadingPreview ? (
             <div className="py-8 flex flex-col items-center justify-center gap-2 text-xs">
-              <Loader2 className="w-5 h-5 animate-spin text-[var(--accent)]" />
-              <span style={{ color: 'var(--text-secondary)' }}>Carregando informações do baralho...</span>
+              <Loader2 className="w-5 h-5 animate-spin text-[var(--accent-color)]" />
+              <span style={{ color: 'var(--fg-subtle)' }}>Carregando informações do baralho...</span>
             </div>
           ) : previewError ? (
             <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-xs text-red-400">
@@ -109,14 +109,14 @@ export const SharedDeckImportModal: React.FC<SharedDeckImportModalProps> = ({
             <>
               <div
                 className="p-4 rounded-xl border space-y-2.5"
-                style={{ borderColor: 'var(--border)', background: 'var(--surface-elevated)' }}
+                style={{ borderColor: 'var(--border)', background: 'var(--surface-subtle)' }}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <h3 className="text-base font-bold leading-snug">{share.title}</h3>
                     <div
                       className="text-xs flex items-center gap-1.5 mt-0.5"
-                      style={{ color: 'var(--text-secondary)' }}
+                      style={{ color: 'var(--fg-subtle)' }}
                     >
                       <User className="w-3.5 h-3.5" />
                       <span>Compartilhado por {share.ownerName}</span>
@@ -211,14 +211,14 @@ export const SharedDeckImportModal: React.FC<SharedDeckImportModalProps> = ({
             <div className="space-y-4">
               <div
                 className="p-4 rounded-xl border space-y-2"
-                style={{ borderColor: 'var(--border)', background: 'var(--surface-elevated)' }}
+                style={{ borderColor: 'var(--border)', background: 'var(--surface-subtle)' }}
               >
                 <div className="flex items-center gap-2 text-emerald-400 font-bold text-sm">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                   <span>Baralho adicionado com sucesso!</span>
                 </div>
                 <p className="text-xs font-semibold">{result.primaryDeckName}</p>
-                <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                <p className="text-xs" style={{ color: 'var(--fg-subtle)' }}>
                   {result.importedCards} novos cartões adicionados ({result.importedNotes} notas) •{' '}
                   {result.linkedMediaFiles} arquivos de áudio/imagem vinculados.
                   {result.skippedDuplicateNotes > 0 &&

@@ -6,6 +6,7 @@ import {
   createDefaultUserSettings,
   filterCardsByAnkiQuery,
   getStudyDayDateString,
+  resolveDeckConfig,
   resolveThemeCssVariables,
   type Card,
   type Deck,
@@ -20,8 +21,13 @@ import {
   type StudyDashboardStats,
   type UserSettings,
 } from '@kortex/shared';
-import { Sidebar, type ActiveTab } from './components/Sidebar.js';
-import { BentoDashboard } from './components/BentoDashboard.js';
+import type { ActiveTab } from './components/Sidebar.js';
+const Sidebar = lazy(() =>
+  import('./components/Sidebar.js').then((m) => ({ default: m.Sidebar }))
+);
+const BentoDashboard = lazy(() =>
+  import('./components/BentoDashboard.js').then((m) => ({ default: m.BentoDashboard }))
+);
 import {
   GlobalPomodoroIsland,
   PomodoroMobileTopBar,
@@ -754,11 +760,16 @@ export const App: React.FC = () => {
         newLimitPerDay: Math.max(d.newLimitPerDay || 25, virtualStudyCardIds.length),
         reviewLimitPerDay: Math.max(d.reviewLimitPerDay || 200, virtualStudyCardIds.length),
       }));
+      const virtualDeckConfigs = deckConfigs.map((c) => ({
+        ...c,
+        newPerDay: Math.max(c.newPerDay, virtualStudyCardIds.length),
+        reviewsPerDay: Math.max(c.reviewsPerDay, virtualStudyCardIds.length),
+      }));
       return buildAnkiStudyQueue({
         cards: scopedCards,
         notes,
         decks: virtualDecks,
-        deckConfigs,
+        deckConfigs: virtualDeckConfigs,
         revlogs,
         targetDeckId: null,
         rolloverHour: settings.gamification.dayRolloverHour ?? 4,
@@ -1151,7 +1162,19 @@ export const App: React.FC = () => {
         </Suspense>
       ) : (
         <>
-          <Sidebar
+          <Suspense
+            fallback={
+              <div
+                className="hidden md:block shrink-0 h-[100dvh] border-r"
+                style={{
+                  width: settings.sidebarCollapsed ? 68 : 260,
+                  background: 'var(--sidebar-glass)',
+                  borderColor: 'var(--border-glass)',
+                }}
+              />
+            }
+          >
+            <Sidebar
             decks={decks}
             cards={cards}
             notes={notes}
@@ -1236,6 +1259,7 @@ export const App: React.FC = () => {
               setSettings(saved);
             }}
           />
+          </Suspense>
 
           <main className="flex-1 min-w-0 h-[100dvh] overflow-y-auto pb-20 md:pb-0">
             {isMobileViewport && settings.mobileSettings?.preferDesktopLayout && (
@@ -1649,15 +1673,24 @@ export const App: React.FC = () => {
                 Date.now(),
                 settings.gamification.dayRolloverHour ?? 4
               );
+              const resolved = resolveDeckConfig(deck, deckConfigs);
+              const baseNew =
+                deck.todayNewLimitOverride?.date === todayStr
+                  ? deck.todayNewLimitOverride.limit
+                  : resolved.newPerDay;
+              const baseRev =
+                deck.todayReviewLimitOverride?.date === todayStr
+                  ? deck.todayReviewLimitOverride.limit
+                  : resolved.reviewsPerDay;
               await upsertLocalDeck({
                 ...deck,
                 todayNewLimitOverride:
                   extraNew > 0
-                    ? { date: todayStr, limit: (deck.newLimitPerDay || 25) + extraNew }
+                    ? { date: todayStr, limit: baseNew + extraNew }
                     : deck.todayNewLimitOverride,
                 todayReviewLimitOverride:
                   extraRev > 0
-                    ? { date: todayStr, limit: (deck.reviewLimitPerDay || 200) + extraRev }
+                    ? { date: todayStr, limit: baseRev + extraRev }
                     : deck.todayReviewLimitOverride,
               });
               await refreshFromLocal();

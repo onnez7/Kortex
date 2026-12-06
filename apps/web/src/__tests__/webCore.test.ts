@@ -12,6 +12,7 @@ import { extractShareCodeFromUrlString, getAppPlatform } from '../lib/nativeBrid
 import {
   clearOfflineMediaCache,
   extractDeckMediaFilenames,
+  hydrateContainerOfflineMedia,
 } from '../lib/offlineMediaCache.js';
 import {
   clearLocalSessionData,
@@ -20,9 +21,11 @@ import {
   getDirtyCount,
   loadLocalSnapshot,
   localDb,
+  performDeltaSync,
   recordLocalReview,
   saveLocalNote,
   saveLocalSettings,
+  undoLocalReview,
   upsertLocalDeck,
 } from '../lib/offlineStore.js';
 import { extractSafePlainText, sanitizeCardCss, sanitizeCardHtml } from '../lib/sanitizeHtml.js';
@@ -238,6 +241,152 @@ describe('Kortex Web Core (XSS Sanitization, Native Bridge & Offline IndexedDB)'
       expect(deletedCaches).toContain('kortex-media-runtime');
     } finally {
       (window as unknown as { caches?: unknown }).caches = origCaches;
+    }
+  });
+
+  it('performDeltaSync pushes dirty records, dequeues undone revlogs, and aborts merge on mid-sync logout', async () => {
+    await ensureLocalInitialized();
+    const deck = await upsertLocalDeck({ name: 'Cardiologia' });
+    await saveLocalNote({
+      deckId: deck.id,
+      notetypeId: 'nt-basic',
+      fields: ['Frente', 'Verso'],
+      tags: ['sync'],
+    });
+    const snap = await loadLocalSnapshot();
+    const savedCard = snap.cards.find((c) => c.deckId === deck.id);
+    expect(savedCard).toBeDefined();
+    const reviewOutcome = await recordLocalReview(savedCard!, 3, 1500);
+    // Undoing review must dequeue its reviewLogId so undone revlog is NOT pushed
+    await undoLocalReview(reviewOutcome.previousCardSnapshot, reviewOutcome.reviewLog.id);
+
+    const dirtyBefore = await localDb.meta.get('dirty');
+    const queuedRevlogs = ((dirtyBefore?.value as { revlogs?: string[] } | undefined)?.revlogs) || [];
+    expect(queuedRevlogs).not.toContain(reviewOutcome.reviewLog.id);
+
+    setAuthSession('jwt_onda3', 'tester');
+    const origFetch = globalThis.fetch;
+    const pushedBodies: Array<{ changes: { notes: Array<{ id: string }>; revlogs: Array<{ id: string }> } }> = [];
+
+    try {
+      globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.body && typeof init.body === 'string') {
+          pushedBodies.push(JSON.parse(init.body));
+        }
+        return new Response(
+          JSON.stringify({
+            serverUsn: 77,
+            changes: {
+              decks: [],
+              deckConfigs: [],
+              notetypes: [],
+              notes: [],
+              cards: [],
+              revlogs: [],
+              hashiNotes: [],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as typeof fetch;
+
+      const syncRes = await performDeltaSync(false);
+      expect(syncRes.pushedItems).toBeGreaterThan(0);
+      expect(pushedBodies[0]?.changes.notes.some((n) => n.id === savedCard!.noteId)).toBe(true);
+      expect(pushedBodies[0]?.changes.revlogs.some((r) => r.id === reviewOutcome.reviewLog.id)).toBe(false);
+      expect(await getDirtyCount()).toBe(0);
+
+      // Mid-sync logout: resolve server response AFTER clearLocalSessionData() advances sessionEpoch
+      let resolveServer!: (res: Response) => void;
+      globalThis.fetch = (() =>
+        new Promise<Response>((resolve) => {
+          resolveServer = resolve;
+        })) as typeof fetch;
+
+      const inFlight = performDeltaSync(false);
+      await new Promise((r) => setTimeout(r, 10));
+      await clearLocalSessionData();
+      clearAuthSession();
+
+      resolveServer(
+        new Response(
+          JSON.stringify({
+            serverUsn: 99,
+            changes: {
+              decks: [
+                {
+                  id: 'd-leaked-from-old-account',
+                  name: 'Old Account Deck',
+                  description: '',
+                  icon: '',
+                  accentColor: '',
+                  favorite: false,
+                  newLimitPerDay: 25,
+                  reviewLimitPerDay: 200,
+                  updatedAt: Date.now(),
+                  usn: 99,
+                },
+              ],
+              deckConfigs: [],
+              notetypes: [],
+              notes: [],
+              cards: [],
+              revlogs: [],
+              hashiNotes: [],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+
+      const abortedRes = await inFlight;
+      expect(abortedRes).toEqual({ pulledCards: 0, pushedItems: 0 });
+      const leakedDeck = await localDb.decks.get('d-leaked-from-old-account');
+      expect(leakedDeck).toBeUndefined();
+    } finally {
+      clearAuthSession();
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('hydrateContainerOfflineMedia swaps cached image src to Blob URL and restores original src before revoking', async () => {
+    const container = document.createElement('div');
+    container.innerHTML = '<img src="https://anki.orizn.digital/api/media/brain%20map.png" alt="Brain" />';
+    const img = container.querySelector('img') as HTMLImageElement;
+
+    const events: string[] = [];
+    const origCaches = (window as unknown as { caches?: unknown }).caches;
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+
+    const fakeBlob = new Blob(['pngdata'], { type: 'image/png' });
+    (window as unknown as { caches?: unknown }).caches = {
+      open: async () => ({
+        match: async (key: string) =>
+          key.includes('brain%20map.png') ? new Response(fakeBlob, { status: 200 }) : undefined,
+      }),
+    };
+    URL.createObjectURL = () => 'blob:kortex/offline-brain';
+    URL.revokeObjectURL = (url: string) => {
+      events.push(`revoke:${url}|srcNow=${img.src}`);
+    };
+
+    try {
+      const cleanup = hydrateContainerOfflineMedia(container);
+      // Wait for async Cache Storage hydration
+      await new Promise((r) => setTimeout(r, 20));
+      expect(img.src).toBe('blob:kortex/offline-brain');
+      expect(img.dataset.kortexMediaSrc).toBe('https://anki.orizn.digital/api/media/brain%20map.png');
+
+      cleanup();
+      expect(img.src).toBe('https://anki.orizn.digital/api/media/brain%20map.png');
+      expect(events[0]).toBe(
+        'revoke:blob:kortex/offline-brain|srcNow=https://anki.orizn.digital/api/media/brain%20map.png'
+      );
+    } finally {
+      (window as unknown as { caches?: unknown }).caches = origCaches;
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
     }
   });
 });

@@ -1444,7 +1444,7 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
               <table className="w-full text-left text-xs border-collapse">
                 <thead
                   className="sticky top-0 z-10 backdrop-blur-md"
-                  style={{ background: 'var(--surface-elevated, var(--bg))' }}
+                  style={{ background: 'var(--canvas-inset, var(--bg))' }}
                 >
                   <tr className="border-b" style={{ borderColor: 'var(--surface-divider)' }}>
                     <th className="p-2.5 w-10">

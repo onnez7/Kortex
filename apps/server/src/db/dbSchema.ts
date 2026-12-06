@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS notes (
   fields_json TEXT NOT NULL,
   tags_json TEXT NOT NULL DEFAULT '[]',
   deleted INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER,
   updated_at INTEGER NOT NULL,
   usn INTEGER NOT NULL,
   PRIMARY KEY (user_id, id)
@@ -96,6 +97,7 @@ CREATE TABLE IF NOT EXISTS cards (
   original_due INTEGER,
   custom_position INTEGER,
   deleted INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER,
   updated_at INTEGER NOT NULL,
   usn INTEGER NOT NULL,
   PRIMARY KEY (user_id, id)

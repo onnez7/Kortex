@@ -145,13 +145,13 @@ export const RenameDeckModal: React.FC<RenameDeckModalProps> = ({
           <div className="flex items-center gap-2.5 min-w-0">
             <div
               className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-              style={{ background: 'var(--accent)', color: '#fff' }}
+              style={{ background: 'var(--accent-color)', color: 'var(--accent-fg)' }}
             >
               <Pencil className="w-4 h-4" />
             </div>
             <div className="min-w-0">
               <h3 className="font-bold text-base truncate">Renomear Baralho</h3>
-              <p className="text-xs truncate" style={{ color: 'var(--text-secondary)' }}>
+              <p className="text-xs truncate" style={{ color: 'var(--fg-subtle)' }}>
                 {target.name}
               </p>
             </div>
@@ -195,7 +195,7 @@ export const RenameDeckModal: React.FC<RenameDeckModalProps> = ({
               placeholder="Ex: Curso::Módulo 01::Aula 01"
               className="oni-input w-full px-3 py-2.5 text-sm"
             />
-            <p className="text-[11px] mt-1.5 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            <p className="text-[11px] mt-1.5 leading-relaxed" style={{ color: 'var(--fg-subtle)' }}>
               Use <code>::</code> para organizar em sub-baralhos. Todos os sub-baralhos filhos são atualizados juntos.
             </p>
           </div>

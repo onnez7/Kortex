@@ -190,13 +190,13 @@ export const ShareDeckModal: React.FC<ShareDeckModalProps> = ({
           <div className="flex items-center gap-2.5 min-w-0">
             <div
               className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-              style={{ background: 'var(--accent)', color: '#fff' }}
+              style={{ background: 'var(--accent-color)', color: 'var(--accent-fg)' }}
             >
               <Share2 className="w-4 h-4" />
             </div>
             <div className="min-w-0">
               <h2 className="text-base font-bold truncate">Compartilhar Baralho por Link</h2>
-              <p className="text-xs truncate" style={{ color: 'var(--text-secondary)' }}>
+              <p className="text-xs truncate" style={{ color: 'var(--fg-subtle)' }}>
                 {deck.name}
               </p>
             </div>
@@ -220,7 +220,7 @@ export const ShareDeckModal: React.FC<ShareDeckModalProps> = ({
             onClick={() => setTab('create')}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition ${
               tab === 'create'
-                ? 'bg-[var(--accent)] text-white'
+                ? 'bg-[var(--accent-color)] text-[var(--accent-fg)]'
                 : 'hover:bg-[var(--highlight-bg)]'
             }`}
           >
@@ -231,7 +231,7 @@ export const ShareDeckModal: React.FC<ShareDeckModalProps> = ({
             onClick={() => setTab('manage')}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition ${
               tab === 'manage'
-                ? 'bg-[var(--accent)] text-white'
+                ? 'bg-[var(--accent-color)] text-[var(--accent-fg)]'
                 : 'hover:bg-[var(--highlight-bg)]'
             }`}
           >
@@ -243,10 +243,10 @@ export const ShareDeckModal: React.FC<ShareDeckModalProps> = ({
           {!isAuthenticated && (
             <div
               className="p-4 rounded-xl border text-xs space-y-2"
-              style={{ borderColor: 'var(--border)', background: 'var(--surface-elevated)' }}
+              style={{ borderColor: 'var(--border)', background: 'var(--surface-subtle)' }}
             >
               <p className="font-semibold">Conecte sua conta na nuvem para gerar links.</p>
-              <p style={{ color: 'var(--text-secondary)' }}>
+              <p style={{ color: 'var(--fg-subtle)' }}>
                 Seus alunos importam o baralho diretamente do servidor. Faça login para publicar links compartilháveis.
               </p>
               <button
@@ -312,7 +312,7 @@ export const ShareDeckModal: React.FC<ShareDeckModalProps> = ({
                   type="checkbox"
                   checked={includeSubdecks}
                   onChange={(e) => setIncludeSubdecks(e.target.checked)}
-                  className="rounded accent-[var(--accent)]"
+                  className="rounded accent-[var(--accent-color)]"
                 />
                 <span>Incluir todos os sub-baralhos dentro deste baralho</span>
               </label>
@@ -353,14 +353,14 @@ export const ShareDeckModal: React.FC<ShareDeckModalProps> = ({
               {activeShare && (
                 <div
                   className="p-4 rounded-xl border space-y-2.5"
-                  style={{ borderColor: 'var(--border)', background: 'var(--surface-elevated)' }}
+                  style={{ borderColor: 'var(--border)', background: 'var(--surface-subtle)' }}
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-semibold flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      <Sparkles className="w-3.5 h-3.5 text-[var(--accent-color)]" />
                       Link ativo pronto para incorporar no curso
                     </span>
-                    <span style={{ color: 'var(--text-secondary)' }}>
+                    <span style={{ color: 'var(--fg-subtle)' }}>
                       {activeShare.cardCount} cartões • {activeShare.mediaCount} mídias • {activeShare.installCount} alunos
                     </span>
                   </div>
@@ -397,11 +397,11 @@ export const ShareDeckModal: React.FC<ShareDeckModalProps> = ({
               {bulkResults.length > 0 && (
                 <div
                   className="p-4 rounded-xl border space-y-2.5"
-                  style={{ borderColor: 'var(--border)', background: 'var(--surface-elevated)' }}
+                  style={{ borderColor: 'var(--border)', background: 'var(--surface-subtle)' }}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold flex items-center gap-1.5">
-                      <Layers className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      <Layers className="w-3.5 h-3.5 text-[var(--accent-color)]" />
                       Links por aula gerados ({bulkResults.length})
                     </span>
                     <button
@@ -456,7 +456,7 @@ export const ShareDeckModal: React.FC<ShareDeckModalProps> = ({
           {tab === 'manage' && isAuthenticated && (
             <div className="space-y-2.5">
               {shares.length === 0 ? (
-                <p className="text-xs text-center py-8" style={{ color: 'var(--text-secondary)' }}>
+                <p className="text-xs text-center py-8" style={{ color: 'var(--fg-subtle)' }}>
                   Você ainda não criou nenhum link compartilhado.
                 </p>
               ) : (
@@ -466,7 +466,7 @@ export const ShareDeckModal: React.FC<ShareDeckModalProps> = ({
                     <div
                       key={s.code}
                       className="p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                      style={{ borderColor: 'var(--border)', background: 'var(--surface-elevated)' }}
+                      style={{ borderColor: 'var(--border)', background: 'var(--surface-subtle)' }}
                     >
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-2">

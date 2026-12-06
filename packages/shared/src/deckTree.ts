@@ -124,11 +124,11 @@ export function buildDeckTree(
     const newLimit =
       deck.todayNewLimitOverride?.date === todayStr
         ? deck.todayNewLimitOverride.limit
-        : deck.newLimitPerDay ?? cfg?.newPerDay ?? 25;
+        : cfg?.newPerDay ?? deck.newLimitPerDay ?? 25;
     const revLimit =
       deck.todayReviewLimitOverride?.date === todayStr
         ? deck.todayReviewLimitOverride.limit
-        : deck.reviewLimitPerDay ?? cfg?.reviewsPerDay ?? 200;
+        : cfg?.reviewsPerDay ?? deck.reviewLimitPerDay ?? 200;
 
     const remRev = Math.max(0, revLimit - doneRev);
     let remNew = Math.max(0, newLimit - doneNew);

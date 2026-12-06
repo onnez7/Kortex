@@ -1471,3 +1471,194 @@ test('Audit Onda 2: private share isPublic:false, PUT /api/settings malformed pa
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('Audit Onda 3: created_at persistence, social profile sectionUpdatedAt, safe check-media, filtered deck preservation & Kortex starter pack', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kortex-onda3-test-'));
+  const { app, db } = await createServer({ dataDir: tempDir, logger: false });
+
+  try {
+    const reg = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: { username: 'onda3_user', password: 'password12345' },
+    });
+    assert.equal(reg.statusCode, 200);
+    const { token, user } = reg.json() as { token: string; user: { id: string; username: string } };
+    const headers = { authorization: `Bearer ${token}` };
+
+    // 1. Starter pack uses Kortex branding (no Onigiri/Omusubi text)
+    const bootstrapRes = await app.inject({ method: 'GET', url: '/api/bootstrap', headers });
+    assert.equal(bootstrapRes.statusCode, 200);
+    const bootstrapBody = bootstrapRes.json() as {
+      decks: Array<{ id: string; name: string; isFiltered?: boolean }>;
+      notes: Array<{ fields: string[]; tags: string[]; createdAt?: number }>;
+      cards: Array<{ createdAt?: number }>;
+    };
+    assert.ok(bootstrapBody.decks.some((d) => d.name === 'Bem-vindo ao Kortex'));
+    assert.ok(!bootstrapBody.decks.some((d) => d.name.includes('Onigiri')));
+    assert.ok(
+      bootstrapBody.notes.every(
+        (n) => !n.fields.some((f) => f.includes('Omusubi') || f.includes('Onigiri'))
+      )
+    );
+    assert.ok(bootstrapBody.notes.every((n) => typeof n.createdAt === 'number' && n.createdAt > 0));
+    assert.ok(bootstrapBody.cards.every((c) => typeof c.createdAt === 'number' && c.createdAt > 0));
+
+    // 2. notes.created_at and cards.created_at are persisted and never overwritten on edit
+    const createdAtInitial = 1_700_000_123_456;
+    const savedNote = db.upsertNote(user.id, {
+      id: 'n-created-test',
+      guid: 'g-created-test',
+      notetypeId: 'nt-basic',
+      fields: ['<img src="100%_chart.png"> [sound:50%_audio.mp3]', 'Verso'],
+      tags: ['test'],
+      createdAt: createdAtInitial,
+      updatedAt: createdAtInitial,
+      usn: 0,
+    });
+    assert.equal(savedNote.createdAt, createdAtInitial);
+
+    db.upsertNote(user.id, {
+      ...savedNote,
+      fields: ['<img src="100%_chart.png"> [sound:50%_audio.mp3]', 'Verso Editado'],
+      createdAt: createdAtInitial + 999_999,
+      updatedAt: createdAtInitial + 999_999,
+      usn: 0,
+    });
+    const noteRow = db.db
+      .prepare('SELECT created_at FROM notes WHERE user_id = ? AND id = ?')
+      .get(user.id, 'n-created-test') as { created_at: number };
+    assert.equal(noteRow.created_at, createdAtInitial);
+
+    const savedCard = db.upsertCard(user.id, {
+      id: 'c-created-test',
+      noteId: 'n-created-test',
+      deckId: 'deck-welcome',
+      ord: 0,
+      state: 0,
+      due: createdAtInitial,
+      stability: 0,
+      difficulty: 0,
+      elapsedDays: 0,
+      scheduledDays: 0,
+      reps: 0,
+      lapses: 0,
+      lastReview: null,
+      flags: 0,
+      suspended: false,
+      buried: false,
+      createdAt: createdAtInitial,
+      updatedAt: createdAtInitial,
+      usn: 0,
+    });
+    db.upsertCard(user.id, {
+      ...savedCard,
+      reps: 3,
+      createdAt: createdAtInitial + 888_888,
+      updatedAt: createdAtInitial + 888_888,
+      usn: 0,
+    });
+    const cardRow = db.db
+      .prepare('SELECT created_at FROM cards WHERE user_id = ? AND id = ?')
+      .get(user.id, 'c-created-test') as { created_at: number };
+    assert.equal(cardRow.created_at, createdAtInitial);
+
+    // 3. check-media does not throw URIError on filenames containing raw '%'
+    const checkMediaRes = await app.inject({
+      method: 'GET',
+      url: '/api/maintenance/check-media',
+      headers,
+    });
+    assert.equal(checkMediaRes.statusCode, 200);
+    const mediaBody = checkMediaRes.json() as { missingFiles: string[] };
+    assert.ok(mediaBody.missingFiles.includes('100%_chart.png'));
+    assert.ok(mediaBody.missingFiles.includes('50%_audio.mp3'));
+
+    // 4. User filtered decks named "Hoje" or "Tag: ..." survive cleanup, while legacy "Onigiri Ready — Today" is removed
+    const now = Date.now();
+    for (const fd of [
+      { id: 'd-hoje', name: 'Hoje' },
+      { id: 'd-tag', name: 'Tag: revisao' },
+      { id: 'd-legacy', name: 'Onigiri Ready — Today' },
+    ]) {
+      db.upsertDeck(user.id, {
+        id: fd.id,
+        name: fd.name,
+        description: '',
+        icon: '',
+        accentColor: '',
+        favorite: false,
+        newLimitPerDay: 25,
+        reviewLimitPerDay: 200,
+        isFiltered: true,
+        filteredConfig: { searchQuery: 'is:due', limit: 20, sortOrder: 'due_asc', reschedule: true },
+        updatedAt: now,
+        usn: 0,
+      });
+    }
+    const afterCleanup = await app.inject({ method: 'GET', url: '/api/bootstrap', headers });
+    assert.equal(afterCleanup.statusCode, 200);
+    const activeIds = new Set(
+      (afterCleanup.json() as { decks: Array<{ id: string }> }).decks.map((d) => d.id)
+    );
+    assert.ok(activeIds.has('d-hoje'));
+    assert.ok(activeIds.has('d-tag'));
+    assert.ok(!activeIds.has('d-legacy'));
+
+    // 5. PATCH /api/social/profile stamps sectionUpdatedAt.profile so older sync does not revert bio
+    const patchSocial = await app.inject({
+      method: 'PATCH',
+      url: '/api/social/profile',
+      headers,
+      payload: {
+        bio: 'Focado em Neurologia',
+        displayName: 'Dra. Maria',
+      },
+    });
+    assert.equal(patchSocial.statusCode, 200);
+    const staleProfileSettings = db.getSettings(user.id);
+    const staleClientSettings = {
+      ...staleProfileSettings,
+      userName: 'Antigo Nome',
+      profile: {
+        ...staleProfileSettings.profile!,
+        bio: 'Bio Antiga',
+      },
+      sectionUpdatedAt: {
+        ...(staleProfileSettings.sectionUpdatedAt || {}),
+        profile: 1000,
+      },
+      updatedAt: Date.now() + 60_000,
+    };
+    const syncAfterSocial = await app.inject({
+      method: 'POST',
+      url: '/api/sync',
+      headers,
+      payload: {
+        clientId: 'cli_onda3',
+        lastSyncUsn: 0,
+        changes: {
+          decks: [],
+          notetypes: [],
+          notes: [],
+          cards: [],
+          revlogs: [],
+          hashiNotes: [],
+          settings: staleClientSettings,
+        },
+      },
+    });
+    assert.equal(syncAfterSocial.statusCode, 200);
+    const syncedSettings = (
+      syncAfterSocial.json() as {
+        changes: { settings?: { userName?: string; profile?: { bio?: string } } };
+      }
+    ).changes.settings;
+    assert.equal(syncedSettings?.profile?.bio, 'Focado em Neurologia');
+    assert.equal(syncedSettings?.userName, 'Dra. Maria');
+  } finally {
+    await app.close();
+    db.db.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

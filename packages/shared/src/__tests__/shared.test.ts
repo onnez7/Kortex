@@ -22,6 +22,7 @@ import {
   parseStepsToMs,
   previewCardRatings,
   renderCardContent,
+  resolveDeckConfig,
   resolveThemeCssVariables,
   sanitizeInlineWhiteBackgrounds,
   stampSettingsDomains,
@@ -660,4 +661,44 @@ test('Domain-level UserSettings merge preserves concurrent multi-device UI, prof
   const legacyMerged = mergeUserSettingsByDomain(merged, legacyIncoming);
   assert.equal(legacyMerged.themeName, 'Dracula');
   assert.equal(legacyMerged.gamification.nookXp, 640);
+});
+
+test('resolveDeckConfig & buildDeckTree honor shared preset daily limits when preset exists and fallback cleanly when missing', () => {
+  const now = Date.now();
+  const sharedPreset = {
+    ...createDefaultDeckConfig(now),
+    id: 'preset-shared',
+    name: 'Shared Preset',
+    newPerDay: 42,
+    reviewsPerDay: 350,
+  };
+  const deckWithStaleLimits: Deck = {
+    id: 'd-shared',
+    name: 'Anatomia',
+    description: '',
+    icon: '',
+    accentColor: '',
+    favorite: false,
+    newLimitPerDay: 5,
+    reviewLimitPerDay: 10,
+    presetId: 'preset-shared',
+    updatedAt: now,
+    usn: 1,
+  };
+
+  const resolved = resolveDeckConfig(deckWithStaleLimits, [sharedPreset]);
+  assert.equal(resolved.newPerDay, 42);
+  assert.equal(resolved.reviewsPerDay, 350);
+
+  // Without matching preset in deckConfigs, legacy per-deck limits remain fallback
+  const fallback = resolveDeckConfig(deckWithStaleLimits, []);
+  assert.equal(fallback.newPerDay, 5);
+  assert.equal(fallback.reviewsPerDay, 10);
+
+  // buildDeckTree must cap displayed remaining counts using preset's 42 newPerDay (not stale 5)
+  const cards: Card[] = Array.from({ length: 12 }, (_, idx) =>
+    makeNewCard(`c-${idx}`, `n-${idx}`, 'd-shared', now)
+  );
+  const tree = buildDeckTree([deckWithStaleLimits], cards, now, { deckConfigs: [sharedPreset] });
+  assert.equal(tree[0]?.counts.newCount, 12);
 });

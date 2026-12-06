@@ -726,11 +726,12 @@ export async function registerSocialRoutes(
     const nextBio = body.bio !== undefined ? String(body.bio).slice(0, 180) : current.bio;
     const nextPublic = body.isPublic !== undefined ? (body.isPublic ? 1 : 0) : current.is_public;
 
+    const now = Date.now();
     db.db
       .prepare(
         'UPDATE social_profiles SET handle = ?, bio = ?, is_public = ?, updated_at = ? WHERE user_id = ?'
       )
-      .run(nextHandle, nextBio, nextPublic, Date.now(), user.sub);
+      .run(nextHandle, nextBio, nextPublic, now, user.sub);
 
     const currSettings = db.getSettings(user.sub);
     const nextSettings = {
@@ -742,6 +743,11 @@ export async function registerSocialRoutes(
         ...(body.avatarUrl !== undefined ? { avatarUrl: body.avatarUrl, avatarMode: 'image' as const } : {}),
         ...(body.bannerUrl !== undefined ? { bannerUrl: body.bannerUrl } : {}),
       },
+      sectionUpdatedAt: {
+        ...(currSettings.sectionUpdatedAt || {}),
+        profile: now,
+      },
+      updatedAt: now,
     };
     db.saveSettings(user.sub, nextSettings);
 

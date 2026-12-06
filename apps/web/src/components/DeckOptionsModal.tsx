@@ -76,8 +76,6 @@ export const DeckOptionsModal: React.FC<DeckOptionsModalProps> = ({
     setDraft({
       ...createDefaultDeckConfig(),
       ...found,
-      newPerDay: deck?.newLimitPerDay ?? found.newPerDay,
-      reviewsPerDay: deck?.reviewLimitPerDay ?? found.reviewsPerDay,
     });
     setWeightsText((found.fsrsWeights || []).join(', '));
     setTodayNewOverride(

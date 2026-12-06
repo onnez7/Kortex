@@ -399,12 +399,8 @@ export async function loadLocalSnapshot(): Promise<{
 
   const settings = normalizeUserSettings(rawSettings);
 
-  // Auto-cleanup accidental Ready-to-Go filtered decks created in older builds (Entrada, Aquecimento, Hoje, Desacelerar)
+  // Auto-cleanup accidental Ready-to-Go filtered decks created in older builds
   const legacyReadyNames = new Set([
-    'entrada',
-    'aquecimento',
-    'hoje',
-    'desacelerar',
     'onigiri ready — inbox',
     'onigiri ready — warm up',
     'onigiri ready — today',
@@ -414,7 +410,7 @@ export async function loadLocalSnapshot(): Promise<{
     (d) =>
       !d.deleted &&
       d.isFiltered &&
-      (legacyReadyNames.has(d.name.trim().toLowerCase()) || d.name.startsWith('Tag: '))
+      legacyReadyNames.has(d.name.trim().toLowerCase())
   );
   if (strayReadyDecks.length > 0) {
     const validRemainingDeckId =

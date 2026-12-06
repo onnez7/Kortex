@@ -245,8 +245,8 @@ export class OmusubiDatabase {
 
       const welcomeDeck: Deck = {
         id: 'deck-welcome',
-        name: 'Bem-vindo ao Onigiri',
-        description: 'Baralho inicial para explorar o visual Onigiri, atalhos e motor FSRS.',
+        name: 'Bem-vindo ao Kortex',
+        description: 'Baralho inicial para explorar o visual Kortex, atalhos e motor FSRS.',
         icon: '',
         accentColor: '',
         favorite: false,
@@ -265,17 +265,17 @@ export class OmusubiDatabase {
           'O que é o algoritmo <b>FSRS</b> usado neste app?',
           '<b>Free Spaced Repetition Scheduler</b> — o agendador moderno oficial do Anki que calcula estabilidade e dificuldade reais da sua memória.',
         ],
-        tags: ['omusubi', 'boas-vindas'],
+        tags: ['kortex', 'boas-vindas'],
       });
 
       this.createNoteAndCards(userId, {
         deckId: welcomeDeck.id,
         notetypeId: 'nt-cloze',
         fields: [
-          'No Omusubi, seus pacotes {{c1::.apkg::formato do Anki}} (incluindo o formato moderno {{c2::anki21b com Zstandard}}) são sincronizados direto no seu {{c1::Homelab Docker}}.',
+          'No Kortex, seus pacotes {{c1::.apkg::formato do Anki}} (incluindo o formato moderno {{c2::anki21b com Zstandard}}) são sincronizados direto no seu {{c1::Homelab Docker}}.',
           'Funciona no PC (Electron) e no Celular (PWA / Capacitor) com suporte Offline-First!',
         ],
-        tags: ['omusubi', 'cloze'],
+        tags: ['kortex', 'cloze'],
       });
 
       return { id: userId, username: username.trim().toLowerCase() };
@@ -555,17 +555,21 @@ export class OmusubiDatabase {
 
   public upsertNote(userId: string, note: Note): Note {
     const usn = note.usn > 0 ? note.usn : this.nextUsn(userId);
-    const updated: Note = { ...note, usn, updatedAt: note.updatedAt || Date.now() };
+    const now = Date.now();
+    const updatedAt = note.updatedAt || now;
+    const createdAt = note.createdAt || updatedAt;
+    const updated: Note = { ...note, usn, createdAt, updatedAt };
     this.db
       .prepare(`
-        INSERT INTO notes (id, user_id, guid, notetype_id, fields_json, tags_json, deleted, updated_at, usn)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO notes (id, user_id, guid, notetype_id, fields_json, tags_json, deleted, created_at, updated_at, usn)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(user_id, id) DO UPDATE SET
           guid = excluded.guid,
           notetype_id = excluded.notetype_id,
           fields_json = excluded.fields_json,
           tags_json = excluded.tags_json,
           deleted = excluded.deleted,
+          created_at = COALESCE(notes.created_at, excluded.created_at),
           updated_at = excluded.updated_at,
           usn = excluded.usn
       `)
@@ -577,6 +581,7 @@ export class OmusubiDatabase {
         JSON.stringify(updated.fields),
         JSON.stringify(updated.tags || []),
         updated.deleted ? 1 : 0,
+        createdAt,
         updated.updatedAt,
         updated.usn
       );
@@ -585,16 +590,19 @@ export class OmusubiDatabase {
 
   public upsertCard(userId: string, card: Card): Card {
     const usn = card.usn > 0 ? card.usn : this.nextUsn(userId);
-    const updated: Card = { ...card, usn, updatedAt: card.updatedAt || Date.now() };
+    const now = Date.now();
+    const updatedAt = card.updatedAt || now;
+    const createdAt = card.createdAt || updatedAt;
+    const updated: Card = { ...card, usn, createdAt, updatedAt };
     this.db
       .prepare(`
         INSERT INTO cards (
           id, user_id, note_id, deck_id, ord, state, due, stability, difficulty,
           elapsed_days, scheduled_days, reps, lapses, step_index, last_review, flags,
           suspended, buried, original_deck_id, original_due, custom_position,
-          deleted, updated_at, usn
+          deleted, created_at, updated_at, usn
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(user_id, id) DO UPDATE SET
           note_id = excluded.note_id,
           deck_id = excluded.deck_id,
@@ -616,6 +624,7 @@ export class OmusubiDatabase {
           original_due = excluded.original_due,
           custom_position = excluded.custom_position,
           deleted = excluded.deleted,
+          created_at = COALESCE(cards.created_at, excluded.created_at),
           updated_at = excluded.updated_at,
           usn = excluded.usn
       `)
@@ -642,6 +651,7 @@ export class OmusubiDatabase {
         updated.originalDue ?? null,
         updated.customPosition ?? null,
         updated.deleted ? 1 : 0,
+        createdAt,
         updated.updatedAt,
         updated.usn
       );
@@ -774,6 +784,7 @@ export class OmusubiDatabase {
       notetypeId: nt.id,
       fields: params.fields,
       tags: params.tags,
+      createdAt: now,
       updatedAt: now,
       usn,
     };
@@ -823,6 +834,7 @@ export class OmusubiDatabase {
         flags: 0,
         suspended: false,
         buried: false,
+        createdAt: now,
         updatedAt: now,
         usn,
       })
@@ -1055,19 +1067,27 @@ export class OmusubiDatabase {
     const soundRe = /\[sound:([^\]]+)\]/gi;
     const imgRe = /<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi;
 
+    const safeDecode = (s: string): string => {
+      try {
+        return decodeURIComponent(s);
+      } catch {
+        return s;
+      }
+    };
+
     for (const n of activeNotes) {
       for (const f of n.fields) {
         let m: RegExpExecArray | null;
         const sRe = new RegExp(soundRe.source, 'gi');
         while ((m = sRe.exec(f)) !== null) {
-          referenced.add(path.basename(decodeURIComponent(m[1].trim())));
+          referenced.add(path.basename(safeDecode(m[1].trim())));
         }
         const iRe = new RegExp(imgRe.source, 'gi');
         while ((m = iRe.exec(f)) !== null) {
           const raw = m[1].trim();
           if (!raw.startsWith('http') && !raw.startsWith('data:')) {
             const clean = raw.split('?')[0];
-            referenced.add(path.basename(decodeURIComponent(clean)));
+            referenced.add(path.basename(safeDecode(clean)));
           }
         }
       }

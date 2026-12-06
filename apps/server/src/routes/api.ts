@@ -41,10 +41,6 @@ export async function registerCoreApiRoutes(
 
   const cleanupStrayReadyDecksServer = (userId: string) => {
     const strayNames = new Set([
-      'entrada',
-      'aquecimento',
-      'hoje',
-      'desacelerar',
       'onigiri ready — inbox',
       'onigiri ready — warm up',
       'onigiri ready — today',
@@ -55,7 +51,7 @@ export async function registerCoreApiRoutes(
       (d) =>
         !d.deleted &&
         d.isFiltered &&
-        (strayNames.has(d.name.trim().toLowerCase()) || d.name.startsWith('Tag: '))
+        strayNames.has(d.name.trim().toLowerCase())
     );
     if (stray.length === 0) return;
 

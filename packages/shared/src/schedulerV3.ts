@@ -65,11 +65,13 @@ export function resolveDeckConfig(
   const found = deck.presetId
     ? deckConfigs.find((c) => c.id === deck.presetId && !c.deleted)
     : undefined;
-  const base = found || fallback;
+  if (found) {
+    return { ...found };
+  }
   return {
-    ...base,
-    newPerDay: deck.newLimitPerDay ?? base.newPerDay,
-    reviewsPerDay: deck.reviewLimitPerDay ?? base.reviewsPerDay,
+    ...fallback,
+    newPerDay: deck.newLimitPerDay ?? fallback.newPerDay,
+    reviewsPerDay: deck.reviewLimitPerDay ?? fallback.reviewsPerDay,
   };
 }
 
