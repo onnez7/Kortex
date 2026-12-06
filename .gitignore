@@ -21,6 +21,8 @@ Thumbs.db
 docker/.env
 docker/.env.*
 !docker/.env.example
+rclone.conf
+docker/rclone.conf
 
 # Runtime data, SQLite databases & backups
 data/

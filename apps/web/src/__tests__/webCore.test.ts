@@ -1,9 +1,18 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createDefaultMobileSettings, createDefaultUserSettings } from '@kortex/shared';
-import { buildShareDeckUrl, isNativeAppShell } from '../lib/apiClient.js';
+import {
+  buildShareDeckUrl,
+  clearAuthSession,
+  getApkgExportUrl,
+  isNativeAppShell,
+  setAuthSession,
+} from '../lib/apiClient.js';
 import { extractShareCodeFromUrlString, getAppPlatform } from '../lib/nativeBridge.js';
-import { extractDeckMediaFilenames } from '../lib/offlineMediaCache.js';
+import {
+  clearOfflineMediaCache,
+  extractDeckMediaFilenames,
+} from '../lib/offlineMediaCache.js';
 import {
   clearLocalSessionData,
   deleteLocalDeck,
@@ -26,8 +35,10 @@ describe('Kortex Web Core (XSS Sanitization, Native Bridge & Offline IndexedDB)'
   it('sanitizeCardHtml & sanitizeCardCss strip scripts, event handlers, dangerous URLs, and Light DOM traps', () => {
     const dirtyHtml =
       '<div style="color: #10b981; position: fixed; z-index: 99999; top: 0; background: url(https://evil.test/x.png)">Olá</div>' +
+      '<div style="position: fixed !important; inset: 0">Trap</div>' +
+      '<div class="kortex-io-svg" style="position: absolute; top: 0; left: 0">FakeIO</div>' +
       '<img src="https://example.com/a.png" onerror="alert(1)" />' +
-      '<a href="javascript:alert(2)" target="_blank">Link</a>' +
+      '<a href="javascript:alert(2)" target="_BLANK">Link</a>' +
       '<script>window.__hacked = true</script>';
 
     const cleanHtml = sanitizeCardHtml(dirtyHtml);
@@ -35,6 +46,8 @@ describe('Kortex Web Core (XSS Sanitization, Native Bridge & Offline IndexedDB)'
     expect(cleanHtml).not.toContain('onerror');
     expect(cleanHtml).not.toContain('javascript:');
     expect(cleanHtml).not.toContain('position: fixed');
+    expect(cleanHtml).not.toContain('position: absolute');
+    expect(cleanHtml).not.toContain('inset: 0');
     expect(cleanHtml).not.toContain('z-index');
     expect(cleanHtml).not.toContain('url(');
     expect(cleanHtml).toContain('color: #10b981');
@@ -47,12 +60,13 @@ describe('Kortex Web Core (XSS Sanitization, Native Bridge & Offline IndexedDB)'
     expect(safeSvgIo).not.toContain('z-index');
 
     const dirtyCss =
-      '@import url("https://evil.test/leak.css"); body { background: url("https://track.test/p.gif"); behavior: url(xss.htc); } </style><script>alert(1)</script>';
+      '@import url("https://evil.test/leak.css"); body { background: u\\72l("https://evil.test/p"); image-set("https://evil.test/i"); behavior: url(xss.htc); } </sty</style>le><script>alert(1)</script>';
     const cleanCss = sanitizeCardCss(dirtyCss);
     expect(cleanCss).not.toContain('@import');
     expect(cleanCss).not.toContain('</style>');
     expect(cleanCss).not.toContain('behavior');
-    expect(cleanCss).not.toContain('https://track.test');
+    expect(cleanCss).not.toContain('https://evil.test');
+    expect(cleanCss).not.toContain('image-set');
 
     expect(extractSafePlainText('<b>Frente</b> &amp; <i>Verso</i>')).toBe('Frente & Verso');
   });
@@ -197,5 +211,33 @@ describe('Kortex Web Core (XSS Sanitization, Native Bridge & Offline IndexedDB)'
     );
 
     expect(files).toEqual(['nihongo.mp3', 'kanji.png']);
+  });
+
+  it('omits ?token= in getApkgExportUrl on same-origin web and purges kortex-media-runtime on cache clear', async () => {
+    setAuthSession('secret_jwt_123', 'tester');
+    try {
+      const exportUrl = getApkgExportUrl('d1', 'apkg');
+      expect(exportUrl).not.toContain('token=');
+      expect(exportUrl).toContain('/api/apkg/export');
+    } finally {
+      clearAuthSession();
+    }
+
+    const deletedCaches: string[] = [];
+    const origCaches = (window as unknown as { caches?: unknown }).caches;
+    (window as unknown as { caches?: unknown }).caches = {
+      delete: async (name: string) => {
+        deletedCaches.push(name);
+        return true;
+      },
+    };
+    try {
+      await clearOfflineMediaCache();
+      expect(deletedCaches).toContain('kortex-offline-media-v1');
+      expect(deletedCaches).toContain('omusubi-offline-media-v1');
+      expect(deletedCaches).toContain('kortex-media-runtime');
+    } finally {
+      (window as unknown as { caches?: unknown }).caches = origCaches;
+    }
   });
 });

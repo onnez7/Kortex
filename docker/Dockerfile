@@ -62,7 +62,6 @@ ENV HOST=0.0.0.0
 ENV KORTEX_DATA_DIR=/data
 ENV KORTEX_WEB_DIST=/app/apps/web/dist
 ENV KORTEX_ANKI_PYTHON=/opt/anki-venv/bin/python
-ENV KORTEX_TRUST_PROXY=true
 
 # Create empty directories and set ownership BEFORE copying node_modules to avoid slow recursive chown
 RUN mkdir -p /app /data/media /data/backups /data/chunks /data/downloads && \

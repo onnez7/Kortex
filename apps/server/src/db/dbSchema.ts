@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
   username TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   usn_counter INTEGER NOT NULL DEFAULT 0,
+  is_admin INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
 
@@ -255,6 +256,7 @@ const COLUMN_MIGRATIONS: ReadonlyArray<[table: string, column: string, definitio
   ['users', 'learnhouse_id', "TEXT NOT NULL DEFAULT ''"],
   ['users', 'avatar_url', "TEXT NOT NULL DEFAULT ''"],
   ['users', 'token_version', 'INTEGER NOT NULL DEFAULT 1'],
+  ['users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
 function ensureColumn(db: DatabaseSync, table: string, column: string, definition: string): void {

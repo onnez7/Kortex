@@ -36,13 +36,41 @@ export const syncBodySchema = {
         type: 'object',
         additionalProperties: true,
         properties: {
-          decks: { type: 'array', maxItems: 50000 },
-          deckConfigs: { type: 'array', maxItems: 5000 },
-          notetypes: { type: 'array', maxItems: 5000 },
-          notes: { type: 'array', maxItems: 100000 },
-          cards: { type: 'array', maxItems: 200000 },
-          revlogs: { type: 'array', maxItems: 200000 },
-          hashiNotes: { type: 'array', maxItems: 50000 },
+          decks: {
+            type: 'array',
+            maxItems: 50000,
+            items: { type: 'object', additionalProperties: true },
+          },
+          deckConfigs: {
+            type: 'array',
+            maxItems: 5000,
+            items: { type: 'object', additionalProperties: true },
+          },
+          notetypes: {
+            type: 'array',
+            maxItems: 5000,
+            items: { type: 'object', additionalProperties: true },
+          },
+          notes: {
+            type: 'array',
+            maxItems: 100000,
+            items: { type: 'object', additionalProperties: true },
+          },
+          cards: {
+            type: 'array',
+            maxItems: 200000,
+            items: { type: 'object', additionalProperties: true },
+          },
+          revlogs: {
+            type: 'array',
+            maxItems: 200000,
+            items: { type: 'object', additionalProperties: true },
+          },
+          hashiNotes: {
+            type: 'array',
+            maxItems: 50000,
+            items: { type: 'object', additionalProperties: true },
+          },
           settings: { type: 'object', additionalProperties: true },
         },
       },
@@ -233,6 +261,35 @@ export const socialNudgeSchema = {
       kind: { type: 'string', enum: ['encourage', 'congrats', 'streak_alert'] },
       message: { type: 'string', maxLength: 400 },
     },
+  },
+} as const;
+
+export const updateNoteSchema = {
+  body: {
+    type: 'object',
+    additionalProperties: true,
+    properties: {
+      notetypeId: { type: 'string', minLength: 1, maxLength: 128 },
+      deckId: { type: 'string', minLength: 1, maxLength: 128 },
+      fields: {
+        type: 'array',
+        minItems: 1,
+        maxItems: 64,
+        items: { type: 'string', maxLength: 500000 },
+      },
+      tags: {
+        type: 'array',
+        maxItems: 500,
+        items: { type: 'string', maxLength: 128 },
+      },
+    },
+  },
+} as const;
+
+export const updateSettingsSchema = {
+  body: {
+    type: 'object',
+    additionalProperties: true,
   },
 } as const;
 

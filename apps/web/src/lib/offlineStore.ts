@@ -36,7 +36,7 @@ import {
 export { normalizeUserSettings } from '@kortex/shared';
 import { getAuthToken, syncWithServerApi } from './apiClient.js';
 import { clearOfflineMediaCache } from './offlineMediaCache.js';
-import { isNativeMobileRuntime } from './nativeBridge.js';
+import { isNativeMobileRuntime, isTouchMobileViewport } from './nativeBridge.js';
 
 interface MetaEntry {
   key: string;
@@ -445,10 +445,14 @@ export async function loadLocalSnapshot(): Promise<{
   const lastUnburyCheck = await getMeta<number>('lastUnburyDayMs', 0);
   if (lastUnburyCheck < startOfStudyDay) {
     const buriedCards = cards.filter((c) => !c.deleted && c.buried);
-    for (const bc of buriedCards) {
-      bc.buried = false;
-      bc.updatedAt = Date.now();
-      await localDb.cards.put(bc);
+    if (buriedCards.length > 0) {
+      const nowUnbury = Date.now();
+      for (const bc of buriedCards) {
+        bc.buried = false;
+        bc.updatedAt = nowUnbury;
+      }
+      await localDb.cards.bulkPut(buriedCards);
+      await markDirtyBatch({ cards: buriedCards.map((c) => c.id) });
     }
     await setMeta('lastUnburyDayMs', startOfStudyDay);
   }
@@ -1105,7 +1109,15 @@ export async function undoLocalReview(
 ): Promise<void> {
   await localDb.cards.put({ ...previousCard, updatedAt: Date.now() });
   await localDb.revlogs.delete(reviewLogId);
-  await markDirty('cards', previousCard.id);
+  await localDb.transaction('rw', localDb.meta, async () => {
+    const raw = await getMeta<Partial<DirtyQueues>>('dirty', {});
+    const dirty: DirtyQueues = { ...EMPTY_DIRTY, ...raw };
+    if (!dirty.cards.includes(previousCard.id)) {
+      dirty.cards = [...dirty.cards, previousCard.id];
+    }
+    dirty.revlogs = dirty.revlogs.filter((id) => id !== reviewLogId);
+    await setMeta('dirty', dirty);
+  });
 }
 
 export async function updateLocalCardAction(
@@ -1381,12 +1393,14 @@ export async function upsertLocalHashiNote(
   return item;
 }
 
+let sessionEpoch = 0;
 let syncInFlight: Promise<{ pulledCards: number; pushedItems: number }> | null = null;
 let queuedForceFullPull = false;
+let queuedDeltaSync = false;
 
 /**
  * Bidirectional Delta Sync between Local IndexedDB and Self-Hosted Docker Server
- * (respecting Kortex Sync Policy, queuing concurrent forceFullPull, and protecting concurrent local edits).
+ * (respecting Kortex Sync Policy, queuing concurrent pulls/pushes, and guarding session boundaries).
  */
 export async function performDeltaSync(forceFullPull = false): Promise<{
   pulledCards: number;
@@ -1394,20 +1408,33 @@ export async function performDeltaSync(forceFullPull = false): Promise<{
 }> {
   if (syncInFlight) {
     if (forceFullPull) queuedForceFullPull = true;
-    const first = await syncInFlight;
-    if (queuedForceFullPull) {
+    else queuedDeltaSync = true;
+    try {
+      const first = await syncInFlight;
+      if (queuedForceFullPull || queuedDeltaSync) {
+        const nextForce = queuedForceFullPull;
+        queuedForceFullPull = false;
+        queuedDeltaSync = false;
+        return performDeltaSync(nextForce);
+      }
+      return first;
+    } catch (err) {
       queuedForceFullPull = false;
-      return performDeltaSync(true);
+      queuedDeltaSync = false;
+      throw err;
     }
-    return first;
   }
-  syncInFlight = performDeltaSyncInternal(forceFullPull).finally(() => {
+  const startEpoch = sessionEpoch;
+  syncInFlight = performDeltaSyncInternal(forceFullPull, startEpoch).finally(() => {
     syncInFlight = null;
   });
   return syncInFlight;
 }
 
-async function performDeltaSyncInternal(forceFullPull = false): Promise<{
+async function performDeltaSyncInternal(
+  forceFullPull = false,
+  startEpoch = sessionEpoch
+): Promise<{
   pulledCards: number;
   pushedItems: number;
 }> {
@@ -1468,6 +1495,10 @@ async function performDeltaSyncInternal(forceFullPull = false): Promise<{
     lastSyncUsn,
     changes,
   });
+
+  if (startEpoch !== sessionEpoch || !getAuthToken()) {
+    return { pulledCards: 0, pushedItems: 0 };
+  }
 
   await localDb.transaction(
     'rw',
@@ -1574,7 +1605,8 @@ async function performDeltaSyncInternal(forceFullPull = false): Promise<{
         const remoteNorm = normalizeUserSettings(pull.changes.settings);
         const pol = localCur.syncPolicy;
         // Preserve device-local mobile/desktop preferences and any domains edited while sync was in-flight
-        const devicePreserved: SettingsDomain = isNativeMobileRuntime() ? 'mobile' : 'desktop';
+        const devicePreserved: SettingsDomain =
+          isNativeMobileRuntime() || isTouchMobileViewport() ? 'mobile' : 'desktop';
         const inFlightDomains: SettingsDomain[] = localSettingsModifiedInFlight
           ? changes.settings
             ? detectChangedSettingsDomains(normalizeUserSettings(changes.settings), localCurBefore)
@@ -1682,6 +1714,9 @@ export async function createLocalPreSyncBackup(): Promise<void> {
 }
 
 export async function clearLocalSessionData(): Promise<void> {
+  sessionEpoch += 1;
+  queuedForceFullPull = false;
+  queuedDeltaSync = false;
   await clearOfflineMediaCache().catch(() => {});
   await localDb.transaction(
     'rw',

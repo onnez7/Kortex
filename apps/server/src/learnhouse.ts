@@ -73,8 +73,8 @@ export async function authenticateWithLearnHouse(
       Host: publicHost,
       'X-Forwarded-Proto': 'https',
     });
-    // If nginx returned a redirect (301/302/307/308), fallback to public HTTPS URL
-    if (res.status >= 300 && res.status < 400) {
+    // If nginx returned a redirect (301/302/307/308) or upstream 5xx, fallback to public HTTPS URL
+    if ((res.status >= 300 && res.status < 400) || res.status >= 500) {
       res = await tryLearnHouseEndpoint(publicUrl, emailOrUsername, password);
     }
   } catch {
@@ -87,6 +87,10 @@ export async function authenticateWithLearnHouse(
 
   if (res.status === 429) {
     return { ok: false, status: 429, reason: 'rate_limited' };
+  }
+
+  if (res.status >= 500 || res.status === 408) {
+    return { ok: false, status: res.status || 503, reason: 'unreachable' };
   }
 
   if (!res.ok) {

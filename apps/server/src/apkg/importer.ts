@@ -244,6 +244,11 @@ export function importApkgFromFile(
               .all() as Array<{ name: string }>
           ).map((t) => t.name)
         );
+        if (!tables.has('notes') || !tables.has('cards')) {
+          throw new Error(
+            'Arquivo .apkg inválido: tabelas obrigatórias `notes` e `cards` ausentes.'
+          );
+        }
 
         let colRow: { crt?: number; models?: string; decks?: string } | undefined;
         if (tables.has('col')) {
@@ -605,7 +610,7 @@ export function importApkgFromFile(
                 continue;
               }
 
-              const newNoteId = `n_anki_${sn.id}`;
+              const newNoteId = `n_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
 
               stmtUpsertNote.run(
                 newNoteId,
@@ -672,8 +677,9 @@ export function importApkgFromFile(
                 nowMs: now,
               });
 
+              const newCardId = `c_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
               stmtUpsertCard.run(
-                existingCardId || `c_anki_${sc.id}`,
+                existingCardId || newCardId,
                 userId,
                 targetNoteId,
                 targetDeckId,

@@ -6,7 +6,6 @@ const config: CapacitorConfig = {
   webDir: '../web/dist',
   server: {
     androidScheme: 'https',
-    allowNavigation: ['anki.orizn.digital', 'kortex.orizn.digital', 'academy.orizn.digital'],
   },
   android: {
     backgroundColor: '#16222a',

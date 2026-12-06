@@ -23,6 +23,7 @@ services:
       - PORT=3080
       - KORTEX_DATA_DIR=/data
       - KORTEX_TRUST_PROXY=${KORTEX_TRUST_PROXY:-true}
+      - KORTEX_TRUST_CLOUDFLARE=${KORTEX_TRUST_CLOUDFLARE:-false}
       - KORTEX_ADMIN_USER=${KORTEX_ADMIN_USER:-admin}
       - KORTEX_ADMIN_USERS=${KORTEX_ADMIN_USERS:-admin}
       - KORTEX_ADMIN_PASSWORD=${KORTEX_ADMIN_PASSWORD:?Defina KORTEX_ADMIN_PASSWORD em docker/.env}
@@ -62,10 +63,13 @@ services:
       - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-14}
       - BACKUP_MIN_KEEP=${BACKUP_MIN_KEEP:-3}
       - BACKUP_INTERVAL_SECONDS=${BACKUP_INTERVAL_SECONDS:-86400}
+      - BACKUP_ZSTD_THREADS=${BACKUP_ZSTD_THREADS:-2}
       - BACKUP_RCLONE_REMOTE=${BACKUP_RCLONE_REMOTE:-}
-      - RCLONE_CONFIG=${RCLONE_CONFIG:-/data/rclone.conf}
+      - RCLONE_CONFIG=${RCLONE_CONFIG:-/config/rclone.conf}
     volumes:
       - kortex_data:/data
+      # Para backup offsite com rclone, monte seu arquivo apenas neste sidecar em modo somente-leitura:
+      # - ./rclone.conf:/config/rclone.conf:ro
     logging:
       driver: json-file
       options:

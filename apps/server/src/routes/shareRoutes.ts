@@ -36,6 +36,7 @@ export async function registerShareRoutes(
       description?: string;
       defaultParentPrefix?: string;
       includeSubdecks?: boolean;
+      isPublic?: boolean;
     };
   }>('/api/shares', { schema: shareCreateSchema }, async (req, reply) => {
     const user = requireAuth(req, reply);
@@ -51,6 +52,7 @@ export async function registerShareRoutes(
       description: body.description,
       defaultParentPrefix: body.defaultParentPrefix,
       includeSubdecks: body.includeSubdecks ?? true,
+      isPublic: body.isPublic,
     });
     if (!share) {
       return reply.code(404).send({ error: 'Baralho não encontrado ou ainda não sincronizado.' });

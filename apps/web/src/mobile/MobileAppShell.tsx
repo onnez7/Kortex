@@ -1,7 +1,8 @@
 import type React from 'react';
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, BarChart2, Compass, Home, Plus, RefreshCw, User } from 'lucide-react';
 import {
+  buildDeckTree,
   createDefaultMobileSettings,
   type Card,
   type Deck,
@@ -99,7 +100,7 @@ interface MobileAppShellProps {
   ) => Promise<void>;
   onSaveHashiNote: (item: Partial<HashiNote> & { title: string; content: string }) => Promise<void>;
   onDeleteHashiNote: (item: HashiNote, permanent?: boolean) => Promise<void>;
-  onRegisterBackHandler?: (fn: () => boolean) => void;
+  onRegisterBackHandler?: (fn: (() => boolean) | null) => void;
 }
 
 const SUBVIEW_TITLES: Record<MobileSubViewId, string> = {
@@ -111,10 +112,21 @@ const SUBVIEW_TITLES: Record<MobileSubViewId, string> = {
   social: 'Perfil Social & Amigos',
 };
 
+function findTreeNodeByDeckId(nodes: DeckTreeNode[], deckId: string): DeckTreeNode | null {
+  for (const node of nodes) {
+    if (node.deck.id === deckId) return node;
+    if (node.children.length > 0) {
+      const hit = findTreeNodeByDeckId(node.children, deckId);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
 export const MobileAppShell: React.FC<MobileAppShellProps> = (props) => {
   const [tab, setTab] = useState<MobileTabId>('home');
   const [subView, setSubView] = useState<MobileSubViewId | null>(null);
-  const [sheetNode, setSheetNode] = useState<DeckTreeNode | null>(null);
+  const [sheetDeckId, setSheetDeckId] = useState<string | null>(null);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [quickAddDeckId, setQuickAddDeckId] = useState<string | undefined>(undefined);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -122,7 +134,29 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = (props) => {
   // Pull-to-refresh gesture tracking
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pullStartYRef = useRef<number | null>(null);
+  const pullStartXRef = useRef<number | null>(null);
   const [pullOffset, setPullOffset] = useState(0);
+
+  const deckTree = useMemo(
+    () =>
+      buildDeckTree(props.decks, props.cards, Date.now(), {
+        revlogs: props.revlogs,
+        deckConfigs: props.deckConfigs,
+        rolloverHour: props.settings.gamification.dayRolloverHour ?? 4,
+      }),
+    [
+      props.decks,
+      props.cards,
+      props.revlogs,
+      props.deckConfigs,
+      props.settings.gamification.dayRolloverHour,
+    ]
+  );
+
+  const sheetNode = useMemo(
+    () => (sheetDeckId ? findTreeNodeByDeckId(deckTree, sheetDeckId) : null),
+    [deckTree, sheetDeckId]
+  );
 
   const hapticsIntensity =
     props.settings.mobileSettings?.hapticsIntensity ??
@@ -139,13 +173,19 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = (props) => {
   }, [toastMsg]);
 
   useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [tab]);
+
+  useEffect(() => {
     props.onRegisterBackHandler?.(() => {
       if (quickAddOpen) {
         setQuickAddOpen(false);
         return true;
       }
-      if (sheetNode) {
-        setSheetNode(null);
+      if (sheetDeckId) {
+        setSheetDeckId(null);
         return true;
       }
       if (subView) {
@@ -158,22 +198,44 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = (props) => {
       }
       return false;
     });
-  }, [props.onRegisterBackHandler, quickAddOpen, sheetNode, subView, tab]);
+    return () => {
+      props.onRegisterBackHandler?.(null);
+    };
+  }, [props.onRegisterBackHandler, quickAddOpen, sheetDeckId, subView, tab]);
+
+  const resetPullGesture = () => {
+    pullStartYRef.current = null;
+    pullStartXRef.current = null;
+    setPullOffset(0);
+  };
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (subView) return;
+    if (subView || props.isSyncing) return;
     const el = scrollRef.current;
     if (el && el.scrollTop <= 0 && e.touches.length === 1) {
       pullStartYRef.current = e.touches[0].clientY;
+      pullStartXRef.current = e.touches[0].clientX;
     } else {
       pullStartYRef.current = null;
+      pullStartXRef.current = null;
     }
   };
 
   const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (pullStartYRef.current === null || e.touches.length !== 1) return;
+    if (
+      pullStartYRef.current === null ||
+      pullStartXRef.current === null ||
+      e.touches.length !== 1
+    ) {
+      return;
+    }
     const dy = e.touches[0].clientY - pullStartYRef.current;
-    if (dy > 8 && (scrollRef.current?.scrollTop ?? 0) <= 0) {
+    const dx = Math.abs(e.touches[0].clientX - pullStartXRef.current);
+    if (dx > 24 && dy < dx * 1.5) {
+      resetPullGesture();
+      return;
+    }
+    if (dy > 12 && dy > dx * 1.5 && (scrollRef.current?.scrollTop ?? 0) <= 0) {
       setPullOffset(Math.min(84, dy * 0.55));
     } else if (dy <= 0) {
       setPullOffset(0);
@@ -181,7 +243,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = (props) => {
   };
 
   const handleTouchEnd = () => {
-    if (pullOffset >= 62) {
+    if (pullOffset >= 62 && !props.isSyncing) {
       void triggerHaptic('medium', hapticsIntensity);
       if (props.isAuthenticated) {
         props.onTriggerSync();
@@ -190,8 +252,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = (props) => {
         showToast('Modo offline ativo');
       }
     }
-    pullStartYRef.current = null;
-    setPullOffset(0);
+    resetPullGesture();
   };
 
   const toggleThemeMode = () => {
@@ -339,6 +400,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = (props) => {
             onTouchStart={handleTouchStart}
             onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
+            onTouchCancel={resetPullGesture}
             className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain pb-24"
           >
             {pullOffset > 10 && (
@@ -378,7 +440,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = (props) => {
                 onTriggerSync={props.onTriggerSync}
                 onOpenAuth={props.onOpenAuth}
                 onStartStudy={props.onStartStudy}
-                onOpenDeckSheet={setSheetNode}
+                onOpenDeckSheet={(node) => setSheetDeckId(node.deck.id)}
                 onOpenCustomStudy={props.onOpenCustomStudy}
                 onOpenCreateDeck={props.onOpenCreateDeck}
                 onOpenApkgModal={props.onOpenApkgModal}
@@ -454,6 +516,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = (props) => {
           >
             <button
               type="button"
+              aria-current={tab === 'home' ? 'page' : undefined}
               onClick={() => {
                 void triggerHaptic('light', hapticsIntensity);
                 setTab('home');
@@ -467,6 +530,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = (props) => {
 
             <button
               type="button"
+              aria-current={tab === 'explore' ? 'page' : undefined}
               onClick={() => {
                 void triggerHaptic('light', hapticsIntensity);
                 setTab('explore');
@@ -496,6 +560,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = (props) => {
 
             <button
               type="button"
+              aria-current={tab === 'stats' ? 'page' : undefined}
               onClick={() => {
                 void triggerHaptic('light', hapticsIntensity);
                 setTab('stats');
@@ -509,6 +574,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = (props) => {
 
             <button
               type="button"
+              aria-current={tab === 'profile' ? 'page' : undefined}
               onClick={() => {
                 void triggerHaptic('light', hapticsIntensity);
                 setTab('profile');
@@ -525,13 +591,14 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = (props) => {
 
       {/* Deck Bottom Sheet */}
       <MobileDeckActionSheet
+        key={sheetNode?.deck.id || 'none'}
         node={sheetNode}
         allDecks={props.decks}
         cards={props.cards}
         notes={props.notes}
         settings={props.settings}
         isAuthenticated={props.isAuthenticated}
-        onClose={() => setSheetNode(null)}
+        onClose={() => setSheetDeckId(null)}
         onStartStudy={(deckId) => props.onStartStudy(deckId)}
         onOpenQuickAdd={(deckId) => openQuickAdd(deckId)}
         onOpenCustomStudy={props.onOpenCustomStudy}
@@ -564,7 +631,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = (props) => {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full border text-xs font-bold shadow-xl whitespace-nowrap"
+          className="fixed bottom-[calc(88px+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 py-2 rounded-full border text-xs font-bold shadow-xl text-center"
           style={{
             background: 'var(--modal-glass)',
             borderColor: 'var(--border-glass)',

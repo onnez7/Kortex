@@ -177,6 +177,15 @@ export function resolveMediaUrl(pathOrUrl: string): string {
     : `${base}${normalized}`;
 }
 
+export class ApiHttpError extends Error {
+  public readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ApiHttpError';
+    this.status = status;
+  }
+}
+
 async function apiFetch<T>(endpoint: string, init: RequestInit = {}): Promise<T> {
   const base = getServerBaseUrl();
   const token = getAuthToken();
@@ -202,7 +211,7 @@ async function apiFetch<T>(endpoint: string, init: RequestInit = {}): Promise<T>
     } catch {
       // Ignore non-JSON error
     }
-    throw new Error(errMsg);
+    throw new ApiHttpError(res.status, errMsg);
   }
   return (await res.json()) as T;
 }
@@ -374,8 +383,60 @@ export function getApkgExportUrl(deckId?: string, format: 'apkg' | 'colpkg' = 'a
   const params = new URLSearchParams();
   if (deckId) params.set('deckId', deckId);
   if (format === 'colpkg') params.set('format', 'colpkg');
-  if (token) params.set('token', token);
+  const needsQueryToken = Boolean(base) || isNativeAppShell();
+  if (needsQueryToken && token) params.set('token', token);
   return `${base}/api/apkg/export?${params.toString()}`;
+}
+
+export async function downloadApkgExportApi(
+  deckId?: string,
+  format: 'apkg' | 'colpkg' = 'apkg'
+): Promise<void> {
+  const base = getServerBaseUrl();
+  const token = getAuthToken();
+  const params = new URLSearchParams();
+  if (deckId) params.set('deckId', deckId);
+  if (format === 'colpkg') params.set('format', 'colpkg');
+  const headers = new Headers();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+
+  const res = await fetch(`${base}/api/apkg/export?${params.toString()}`, {
+    method: 'GET',
+    headers,
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    let errMsg = `Erro HTTP ${res.status}`;
+    try {
+      const body = (await res.json()) as { error?: string };
+      if (body.error) errMsg = body.error;
+    } catch {
+      // ignore
+    }
+    throw new ApiHttpError(res.status, errMsg);
+  }
+  const blob = await res.blob();
+  const disp = res.headers.get('Content-Disposition') || '';
+  const nameMatch = /filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i.exec(disp);
+  let filename = format === 'colpkg' ? 'kortex-backup.colpkg' : 'kortex-deck.apkg';
+  if (nameMatch) {
+    try {
+      filename = decodeURIComponent(nameMatch[1] || nameMatch[2]);
+    } catch {
+      filename = nameMatch[1] || nameMatch[2];
+    }
+  }
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const a = document.createElement('a');
+    a.href = objectUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+  }
 }
 
 // ============================================================================

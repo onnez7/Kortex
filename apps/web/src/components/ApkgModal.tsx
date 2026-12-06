@@ -14,7 +14,7 @@ import {
   checkServerDbApi,
   checkServerMediaApi,
   cleanServerMediaApi,
-  getApkgExportUrl,
+  downloadApkgExportApi,
   getAuthToken,
   uploadApkgChunkedApi,
 } from '../lib/apiClient.js';
@@ -362,21 +362,23 @@ export const ApkgModal: React.FC<ApkgModalProps> = ({
                       </option>
                     ))}
                   </select>
-                  <a
-                    href={getApkgExportUrl(exportDeckId || undefined, 'apkg')}
-                    className="onigiri-btn-primary px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
+                  <button
+                    type="button"
+                    onClick={() => void downloadApkgExportApi(exportDeckId || undefined, 'apkg')}
+                    className="onigiri-btn-primary px-4 py-2 rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Exportar .apkg</span>
-                  </a>
-                  <a
-                    href={getApkgExportUrl(undefined, 'colpkg')}
-                    className="px-3.5 py-2 rounded-xl border hover:bg-[var(--highlight-bg)] inline-flex items-center gap-1.5"
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void downloadApkgExportApi(undefined, 'colpkg')}
+                    className="px-3.5 py-2 rounded-xl border hover:bg-[var(--highlight-bg)] inline-flex items-center gap-1.5 cursor-pointer"
                     style={{ borderColor: 'var(--border)' }}
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Backup .colpkg</span>
-                  </a>
+                  </button>
                 </div>
               </div>
             )}

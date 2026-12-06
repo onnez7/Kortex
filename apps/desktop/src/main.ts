@@ -6,6 +6,8 @@ import {
   app,
   BrowserWindow,
   globalShortcut,
+  ipcMain,
+  type IpcMainInvokeEvent,
   Menu,
   type NativeImage,
   nativeImage,
@@ -14,7 +16,6 @@ import {
   screen,
   shell,
   Tray,
-  ipcMain,
 } from 'electron';
 
 const APP_SCHEME = 'kortex-app';
@@ -131,7 +132,7 @@ function loadWindowState(): WindowBoundsState {
 }
 
 function saveWindowState(win: BrowserWindow): void {
-  if (win.isDestroyed()) return;
+  if (win.isDestroyed() || win.isMinimized()) return;
   try {
     const isMaximized = win.isMaximized();
     const bounds = isMaximized ? win.getNormalBounds() : win.getBounds();
@@ -196,13 +197,15 @@ function queuePackageFile(rawPath: string, notifyRenderer: boolean): boolean {
 
 function queueDeepLink(rawUrl: string, notifyRenderer: boolean): boolean {
   const trimmed = rawUrl.trim();
-  if (!trimmed.toLowerCase().startsWith('kortex://')) return false;
-  if (!pendingDeepLinks.includes(trimmed)) {
-    pendingDeepLinks.push(trimmed);
-  }
+  const lower = trimmed.toLowerCase();
+  if (!lower.startsWith('kortex://') && !lower.startsWith('omusubi://')) return false;
   if (notifyRenderer && mainWindow && !mainWindow.isDestroyed()) {
     showAndFocusMainWindow();
     mainWindow.webContents.send('kortex:deep-link', trimmed);
+    return true;
+  }
+  if (!pendingDeepLinks.includes(trimmed)) {
+    pendingDeepLinks.push(trimmed);
   }
   return true;
 }
@@ -210,7 +213,8 @@ function queueDeepLink(rawUrl: string, notifyRenderer: boolean): boolean {
 function collectLaunchArgs(argv: string[], notifyRenderer: boolean): void {
   for (const arg of argv) {
     if (!arg || arg.startsWith('--')) continue;
-    if (arg.toLowerCase().startsWith('kortex://')) {
+    const lower = arg.toLowerCase();
+    if (lower.startsWith('kortex://') || lower.startsWith('omusubi://')) {
       queueDeepLink(arg, notifyRenderer);
       continue;
     }
@@ -236,9 +240,22 @@ app.on('second-instance', (_event, argv) => {
 });
 
 function getDevServerUrl(): string | null {
+  if (app.isPackaged) return null;
   const explicit = (process.env.KORTEX_DESKTOP_DEV_URL || '').trim();
-  if (explicit) return explicit.replace(/\/$/, '');
-  if (!app.isPackaged && process.argv.includes('--dev')) {
+  if (explicit) {
+    try {
+      const parsed = new URL(explicit);
+      const allowedProtocol = parsed.protocol === 'http:' || parsed.protocol === 'https:';
+      const allowedHost = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+      if (allowedProtocol && allowedHost) {
+        return parsed.origin;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  if (process.argv.includes('--dev')) {
     return 'http://localhost:5173';
   }
   return null;
@@ -253,6 +270,58 @@ function isAllowedInternalNavigation(targetUrl: string): boolean {
     return false;
   } catch {
     return false;
+  }
+}
+
+function openSafeExternalUrl(rawUrl: string): void {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      void shell.openExternal(parsed.toString()).catch(() => undefined);
+    }
+  } catch {
+    // Ignore invalid external URLs
+  }
+}
+
+function assertTrustedIpcSender(event: IpcMainInvokeEvent): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    throw new Error('Janela principal indisponível.');
+  }
+  const frame = event.senderFrame;
+  if (
+    event.sender !== mainWindow.webContents ||
+    !frame ||
+    frame !== mainWindow.webContents.mainFrame ||
+    !isAllowedInternalNavigation(frame.url)
+  ) {
+    throw new Error('Origem IPC não autorizada.');
+  }
+}
+
+function startCloseSyncOrQuit(): boolean {
+  if (isQuitting) return true;
+  if (autoSyncOnClose && mainWindow && !mainWindow.isDestroyed()) {
+    if (!pendingCloseSync) {
+      pendingCloseSync = true;
+      mainWindow.webContents.send('kortex:before-close');
+      if (closeFallbackTimer) clearTimeout(closeFallbackTimer);
+      closeFallbackTimer = setTimeout(() => {
+        closeFallbackTimer = null;
+        isQuitting = true;
+        pendingCloseSync = false;
+        app.quit();
+      }, CLOSE_SYNC_TIMEOUT_MS);
+    }
+    return false;
+  }
+  isQuitting = true;
+  return true;
+}
+
+function requestGracefulQuit(): void {
+  if (startCloseSyncOrQuit()) {
+    app.quit();
   }
 }
 
@@ -296,20 +365,32 @@ function normalizeElectronAccelerator(raw: string): string {
 }
 
 function registerQuickAddShortcut(rawShortcut: string): boolean {
-  if (registeredQuickAddAccelerator) {
-    try {
-      globalShortcut.unregister(registeredQuickAddAccelerator);
-    } catch {
-      // Ignore already unregistered accelerators
-    }
-    registeredQuickAddAccelerator = '';
-  }
-
   const trimmed = rawShortcut.trim();
-  if (!trimmed) return true;
+  if (!trimmed) {
+    if (registeredQuickAddAccelerator) {
+      try {
+        globalShortcut.unregister(registeredQuickAddAccelerator);
+      } catch {
+        // Ignore already unregistered accelerators
+      }
+      registeredQuickAddAccelerator = '';
+    }
+    return true;
+  }
 
   const accelerator = normalizeElectronAccelerator(trimmed);
   if (!accelerator) return false;
+  if (accelerator === registeredQuickAddAccelerator) return true;
+
+  const previous = registeredQuickAddAccelerator;
+  if (previous) {
+    try {
+      globalShortcut.unregister(previous);
+    } catch {
+      // Ignore
+    }
+    registeredQuickAddAccelerator = '';
+  }
 
   try {
     const ok = globalShortcut.register(accelerator, () => {
@@ -320,11 +401,26 @@ function registerQuickAddShortcut(rawShortcut: string): boolean {
     });
     if (ok) {
       registeredQuickAddAccelerator = accelerator;
+      return true;
     }
-    return ok;
   } catch {
-    return false;
+    // Restore previous working shortcut below if new registration failed
   }
+
+  if (previous) {
+    try {
+      const restored = globalShortcut.register(previous, () => {
+        showAndFocusMainWindow();
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('kortex:quick-add');
+        }
+      });
+      if (restored) registeredQuickAddAccelerator = previous;
+    } catch {
+      // Ignore restore failure
+    }
+  }
+  return false;
 }
 
 function buildAppContentSecurityPolicy(): string {
@@ -332,11 +428,13 @@ function buildAppContentSecurityPolicy(): string {
     `default-src 'self' ${APP_ORIGIN}`,
     `script-src 'self' ${APP_ORIGIN}`,
     `style-src 'self' 'unsafe-inline' ${APP_ORIGIN} https://fonts.googleapis.com`,
-    `font-src 'self' data: ${APP_ORIGIN} https://fonts.gstatic.com`,
+    `font-src 'self' data: blob: ${APP_ORIGIN} https: http://localhost:* http://127.0.0.1:*`,
     `img-src 'self' data: blob: ${APP_ORIGIN} https: http://localhost:* http://127.0.0.1:*`,
     `media-src 'self' data: blob: ${APP_ORIGIN} https: http://localhost:* http://127.0.0.1:*`,
     `connect-src 'self' ${APP_ORIGIN} https: http://localhost:* http://127.0.0.1:*`,
+    `frame-src https://open.spotify.com https://embed.music.apple.com`,
     `worker-src 'self' blob: ${APP_ORIGIN}`,
+    "form-action 'self'",
     "object-src 'none'",
     "base-uri 'self'",
     "frame-ancestors 'none'",
@@ -418,56 +516,55 @@ function loadAppIcon(preferSmallTray = false): NativeImage {
 
 function createSystemTray(): void {
   if (tray) return;
-  const icon = loadAppIcon(true);
-  tray = new Tray(icon);
-  tray.setToolTip('Kortex — Repetição Espaçada & FSRS');
+  try {
+    const icon = loadAppIcon(true);
+    tray = new Tray(icon);
+    tray.setToolTip('Kortex — Repetição Espaçada & FSRS');
 
-  const menu = Menu.buildFromTemplate([
-    {
-      label: 'Abrir Kortex',
-      click: () => showAndFocusMainWindow(),
-    },
-    {
-      label: 'Adicionar Cartão Rápido',
-      click: () => {
+    const menu = Menu.buildFromTemplate([
+      {
+        label: 'Abrir Kortex',
+        click: () => showAndFocusMainWindow(),
+      },
+      {
+        label: 'Adicionar Cartão Rápido',
+        click: () => {
+          showAndFocusMainWindow();
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('kortex:quick-add');
+          }
+        },
+      },
+      {
+        label: 'Sincronizar Agora',
+        click: () => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('kortex:sync-now');
+          }
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Sair do Kortex',
+        click: () => {
+          requestGracefulQuit();
+        },
+      },
+    ]);
+
+    tray.setContextMenu(menu);
+    tray.on('click', () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (mainWindow.isVisible() && mainWindow.isFocused()) {
+        if (minimizeToTray) mainWindow.hide();
+      } else {
         showAndFocusMainWindow();
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('kortex:quick-add');
-        }
-      },
-    },
-    {
-      label: 'Sincronizar Agora',
-      click: () => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('kortex:sync-now');
-        }
-      },
-    },
-    { type: 'separator' },
-    {
-      label: 'Sair do Kortex',
-      click: () => {
-        isQuitting = true;
-        if (closeFallbackTimer) {
-          clearTimeout(closeFallbackTimer);
-          closeFallbackTimer = null;
-        }
-        app.quit();
-      },
-    },
-  ]);
-
-  tray.setContextMenu(menu);
-  tray.on('click', () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    if (mainWindow.isVisible() && mainWindow.isFocused()) {
-      if (minimizeToTray) mainWindow.hide();
-    } else {
-      showAndFocusMainWindow();
-    }
-  });
-  tray.on('double-click', () => showAndFocusMainWindow());
+      }
+    });
+    tray.on('double-click', () => showAndFocusMainWindow());
+  } catch {
+    tray = null;
+  }
 }
 
 function createMainWindow(): void {
@@ -516,38 +613,40 @@ function createMainWindow(): void {
     saveWindowState(win);
     if (isQuitting) return;
 
+    if (pendingCloseSync) {
+      event.preventDefault();
+      return;
+    }
+
     if (minimizeToTray) {
       event.preventDefault();
       win.hide();
       return;
     }
 
-    if (autoSyncOnClose && !pendingCloseSync) {
+    if (!startCloseSyncOrQuit()) {
       event.preventDefault();
-      pendingCloseSync = true;
-      win.webContents.send('kortex:before-close');
-      if (closeFallbackTimer) clearTimeout(closeFallbackTimer);
-      closeFallbackTimer = setTimeout(() => {
-        closeFallbackTimer = null;
-        isQuitting = true;
-        app.quit();
-      }, CLOSE_SYNC_TIMEOUT_MS);
     }
   });
 
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://') || url.startsWith('http://')) {
-      void shell.openExternal(url);
-    }
+    openSafeExternalUrl(url);
     return { action: 'deny' };
   });
 
   win.webContents.on('will-navigate', (event, targetUrl) => {
     if (isAllowedInternalNavigation(targetUrl)) return;
     event.preventDefault();
-    if (targetUrl.startsWith('https://') || targetUrl.startsWith('http://')) {
-      void shell.openExternal(targetUrl);
-    }
+    openSafeExternalUrl(targetUrl);
+  });
+
+  win.webContents.on('will-redirect', (event, targetUrl) => {
+    if (isAllowedInternalNavigation(targetUrl)) return;
+    event.preventDefault();
+  });
+
+  win.webContents.on('will-attach-webview', (event) => {
+    event.preventDefault();
   });
 
   const devUrl = getDevServerUrl();
@@ -571,7 +670,8 @@ function setLinuxAutostart(enabled: boolean): void {
     }
     return;
   }
-  const execPath = process.execPath.replace(/"/g, '\\"');
+  const rawExec = process.env.APPIMAGE || process.execPath;
+  const execPath = rawExec.replace(/"/g, '\\"');
   const contents = [
     '[Desktop Entry]',
     'Type=Application',
@@ -589,32 +689,37 @@ function setLinuxAutostart(enabled: boolean): void {
 }
 
 function registerIpcHandlers(): void {
-  ipcMain.handle('desktop:set-minimize-to-tray', (_event, enabled: boolean) => {
+  ipcMain.handle('desktop:set-minimize-to-tray', (event, enabled: boolean) => {
+    assertTrustedIpcSender(event);
     minimizeToTray = Boolean(enabled);
   });
 
-  ipcMain.handle('desktop:set-auto-sync-on-close', (_event, enabled: boolean) => {
+  ipcMain.handle('desktop:set-auto-sync-on-close', (event, enabled: boolean) => {
+    assertTrustedIpcSender(event);
     autoSyncOnClose = Boolean(enabled);
   });
 
-  ipcMain.handle('desktop:confirm-exit', () => {
+  ipcMain.handle('desktop:confirm-exit', (event) => {
+    assertTrustedIpcSender(event);
     if (closeFallbackTimer) {
       clearTimeout(closeFallbackTimer);
       closeFallbackTimer = null;
     }
     isQuitting = true;
-    pendingCloseSync = true;
+    pendingCloseSync = false;
     app.quit();
   });
 
-  ipcMain.handle('desktop:set-window-zoom', (_event, zoomPct: number) => {
+  ipcMain.handle('desktop:set-window-zoom', (event, zoomPct: number) => {
+    assertTrustedIpcSender(event);
     if (!mainWindow || mainWindow.isDestroyed()) return;
     const numeric = Number.isFinite(zoomPct) ? zoomPct : 100;
     const clamped = Math.min(130, Math.max(80, Math.round(numeric)));
     mainWindow.webContents.setZoomFactor(clamped / 100);
   });
 
-  ipcMain.handle('desktop:set-launch-at-startup', (_event, enabled: boolean) => {
+  ipcMain.handle('desktop:set-launch-at-startup', (event, enabled: boolean) => {
+    assertTrustedIpcSender(event);
     if (!app.isPackaged) return;
     const flag = Boolean(enabled);
     if (process.platform === 'linux') {
@@ -635,28 +740,33 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('desktop:set-global-shortcut', (_event, shortcut: string) => {
+  ipcMain.handle('desktop:set-global-shortcut', (event, shortcut: string) => {
+    assertTrustedIpcSender(event);
     return registerQuickAddShortcut(typeof shortcut === 'string' ? shortcut : '');
   });
 
-  ipcMain.handle('desktop:take-pending-open-files', () => {
+  ipcMain.handle('desktop:take-pending-open-files', (event) => {
+    assertTrustedIpcSender(event);
     return pendingOpenFiles.splice(0, pendingOpenFiles.length);
   });
 
-  ipcMain.handle('desktop:read-pending-apkg-file', (_event, rawPath: string) => {
+  ipcMain.handle('desktop:read-pending-apkg-file', async (event, rawPath: string) => {
+    assertTrustedIpcSender(event);
     if (typeof rawPath !== 'string') return null;
     const canonical = canonicalPackagePath(rawPath);
     if (!canonical || !allowedPackageFiles.has(canonical)) return null;
+    allowedPackageFiles.delete(canonical);
     try {
-      const stat = fs.statSync(canonical);
+      const stat = await fs.promises.stat(canonical);
       if (stat.size <= 0 || stat.size > MAX_APKG_READ_BYTES) return null;
-      return fs.readFileSync(canonical);
+      return await fs.promises.readFile(canonical);
     } catch {
       return null;
     }
   });
 
-  ipcMain.handle('desktop:take-pending-deep-links', () => {
+  ipcMain.handle('desktop:take-pending-deep-links', (event) => {
+    assertTrustedIpcSender(event);
     return pendingDeepLinks.splice(0, pendingDeepLinks.length);
   });
 }
@@ -686,8 +796,10 @@ app.on('window-all-closed', () => {
   }
 });
 
-app.on('before-quit', () => {
-  isQuitting = true;
+app.on('before-quit', (event) => {
+  if (!startCloseSyncOrQuit()) {
+    event.preventDefault();
+  }
 });
 
 app.on('will-quit', () => {

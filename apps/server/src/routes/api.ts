@@ -4,6 +4,8 @@ import {
   applyCardReview,
   awardGamificationProgress,
   computeFullAnkiStats,
+  mergeUserSettingsByDomain,
+  normalizeUserSettings,
   resolveDeckConfig,
   stampSettingsDomains,
   type CardFlag,
@@ -24,6 +26,8 @@ import {
   noteCreateSchema,
   reviewBodySchema,
   syncBodySchema,
+  updateNoteSchema,
+  updateSettingsSchema,
 } from '../schemas.js';
 import { registerAuthRoutes } from './authRoutes.js';
 import { registerOpsRoutes } from './opsRoutes.js';
@@ -285,7 +289,7 @@ export async function registerCoreApiRoutes(
     return result;
   });
 
-  app.patch('/api/notes/:id', async (req, reply) => {
+  app.patch('/api/notes/:id', { schema: updateNoteSchema }, async (req, reply) => {
     const user = requireAuth(req, reply);
     if (!user) return;
     const { id } = req.params as { id: string };
@@ -481,13 +485,35 @@ export async function registerCoreApiRoutes(
     return { hashiNote: saved };
   });
 
-  app.put('/api/settings', async (req, reply) => {
+  app.put('/api/settings', { schema: updateSettingsSchema }, async (req, reply) => {
     const user = requireAuth(req, reply);
     if (!user) return;
-    const incoming = (req.body || {}) as Partial<UserSettings>;
+    const incomingRaw = (req.body || {}) as Partial<UserSettings>;
     const current = db.getSettings(user.sub);
-    const stamped = stampSettingsDomains(current, { ...current, ...incoming });
-    const saved = db.saveSettings(user.sub, stamped);
+    const mergedIncoming = normalizeUserSettings({
+      ...current,
+      ...incomingRaw,
+      profile: incomingRaw.profile
+        ? { ...current.profile!, ...incomingRaw.profile }
+        : current.profile,
+      mobileSettings: incomingRaw.mobileSettings
+        ? { ...current.mobileSettings!, ...incomingRaw.mobileSettings }
+        : current.mobileSettings,
+      desktopSettings: incomingRaw.desktopSettings
+        ? { ...current.desktopSettings!, ...incomingRaw.desktopSettings }
+        : current.desktopSettings,
+      studyTools: incomingRaw.studyTools
+        ? { ...current.studyTools!, ...incomingRaw.studyTools }
+        : current.studyTools,
+      gamification: incomingRaw.gamification
+        ? { ...current.gamification, ...incomingRaw.gamification }
+        : current.gamification,
+    });
+    const stamped = stampSettingsDomains(current, mergedIncoming);
+    const saved = db.saveSettings(
+      user.sub,
+      mergeUserSettingsByDomain(current, stamped)
+    );
     return { settings: saved };
   });
 

@@ -55,7 +55,7 @@ import {
   type StudyDashboardStats,
   type UserSettings,
 } from '@kortex/shared';
-import { getApkgExportUrl, resolveMediaUrl } from '../lib/apiClient.js';
+import { downloadApkgExportApi, resolveMediaUrl } from '../lib/apiClient.js';
 import {
   clampMenuPosition,
   computeDeckDropZone,
@@ -1947,13 +1947,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
               )}
               {isAuthenticated && (
-                <a
-                  href={getApkgExportUrl(node.deck.id)}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--highlight-bg)] text-left"
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeckMenu(null);
+                    void downloadApkgExportApi(node.deck.id);
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--highlight-bg)] text-left cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>{langSb.exportApkg}</span>
-                </a>
+                </button>
               )}
               <hr className="my-1 border-0 h-px" style={{ background: 'var(--surface-divider)' }} />
               <button

@@ -19,28 +19,11 @@ const ALLOWED_DOWNLOAD_EXTENSIONS = new Set([
   '.apk', '.exe', '.msi', '.dmg', '.appimage', '.deb', '.rpm', '.zip', '.ipa',
 ]);
 
-let lastManualBackupAt = 0;
-
-function isAdminUsername(username: string): boolean {
-  const configured =
-    process.env.KORTEX_ADMIN_USERS ||
-    process.env.OMUSUBI_ADMIN_USERS ||
-    process.env.KORTEX_ADMIN_USER ||
-    process.env.OMUSUBI_ADMIN_USER ||
-    'admin';
-  const adminSet = new Set(
-    configured
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean)
-  );
-  return adminSet.has(username.trim().toLowerCase());
-}
-
 export async function registerOpsRoutes(
   app: FastifyInstance,
   db: OmusubiDatabase
 ): Promise<void> {
+  let lastManualBackupAt = 0;
   /**
    * Maintenance: Check Media & Check Database
    */
@@ -72,16 +55,17 @@ export async function registerOpsRoutes(
     if (!user) return;
     const file = await req.file();
     if (!file) return reply.code(400).send({ error: 'Nenhum arquivo enviado.' });
-    const ext = path.extname(file.filename || '').toLowerCase();
-    if (BLOCKED_MEDIA_EXTENSIONS.has(ext)) {
+    const cleanFilename = sanitizeMediaFilename(file.filename || '');
+    const ext = path.extname(cleanFilename).toLowerCase();
+    if (!cleanFilename || BLOCKED_MEDIA_EXTENSIONS.has(ext)) {
       return reply.code(400).send({ error: 'Tipo de arquivo não permitido por segurança.' });
     }
     const buf = await file.toBuffer();
     const meta = db.registerMediaFile(
       user.sub,
-      file.filename,
+      cleanFilename,
       buf,
-      file.mimetype || guessMimeType(file.filename)
+      file.mimetype || guessMimeType(cleanFilename)
     );
     return { ...meta, url: `/api/media/${encodeURIComponent(meta.filename)}` };
   });
@@ -156,7 +140,7 @@ export async function registerOpsRoutes(
   app.post('/api/admin/backup', async (req, reply) => {
     const user = requireAuth(req, reply);
     if (!user) return;
-    if (!isAdminUsername(user.username)) {
+    if (!db.isUserAdmin(user.sub)) {
       return reply
         .code(403)
         .send({ error: 'Apenas o administrador pode gerar backups do servidor.' });
@@ -204,7 +188,7 @@ export async function registerOpsRoutes(
   app.get('/api/bug-reports', async (req, reply) => {
     const user = requireAuth(req, reply);
     if (!user) return;
-    const isAdmin = isAdminUsername(user.username);
+    const isAdmin = db.isUserAdmin(user.sub);
     return {
       isAdmin,
       reports: db.listBugReports(isAdmin ? undefined : user.sub),
@@ -214,7 +198,7 @@ export async function registerOpsRoutes(
   app.patch('/api/bug-reports/:id', { schema: bugReportStatusSchema }, async (req, reply) => {
     const user = requireAuth(req, reply);
     if (!user) return;
-    if (!isAdminUsername(user.username)) {
+    if (!db.isUserAdmin(user.sub)) {
       return reply.code(403).send({ error: 'Apenas o administrador pode alterar o status.' });
     }
     const { id } = req.params as { id: string };
@@ -230,7 +214,7 @@ export async function registerOpsRoutes(
   app.delete('/api/bug-reports/:id', async (req, reply) => {
     const user = requireAuth(req, reply);
     if (!user) return;
-    if (!isAdminUsername(user.username)) {
+    if (!db.isUserAdmin(user.sub)) {
       return reply.code(403).send({ error: 'Apenas o administrador pode excluir relatos.' });
     }
     const { id } = req.params as { id: string };

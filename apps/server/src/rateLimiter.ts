@@ -12,7 +12,7 @@ export interface RateLimitOptions {
 
 const MAX_TRACKED_IPS = 20_000;
 
-function isProxyTrusted(): boolean {
+export function parseTrustProxy(): boolean {
   const raw = (process.env.KORTEX_TRUST_PROXY || process.env.OMUSUBI_TRUST_PROXY || '').trim().toLowerCase();
   if (raw === 'true' || raw === '1') return true;
   if (raw === 'false' || raw === '0') return false;
@@ -20,11 +20,9 @@ function isProxyTrusted(): boolean {
 }
 
 export function getClientIp(req: FastifyRequest): string {
-  if (isProxyTrusted()) {
+  if (parseTrustProxy() && process.env.KORTEX_TRUST_CLOUDFLARE === 'true') {
     const cfIp = req.headers['cf-connecting-ip'];
     if (typeof cfIp === 'string' && cfIp.trim()) return cfIp.trim().slice(0, 64);
-    const xff = req.headers['x-forwarded-for'];
-    if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim().slice(0, 64);
   }
   return (req.ip || '127.0.0.1').slice(0, 64);
 }
@@ -44,12 +42,16 @@ export function registerSecurityAndRateLimits(
   app: FastifyInstance,
   opts: RateLimitOptions = {}
 ): void {
-  const authLimit =
+  const rawAuthLimit =
     opts.authMaxPer15Min ??
     Number(process.env.KORTEX_AUTH_LIMIT_15M || process.env.OMUSUBI_AUTH_LIMIT_15M || 12);
-  const apiLimit =
+  const authLimit =
+    Number.isFinite(rawAuthLimit) && rawAuthLimit > 0 ? Math.floor(rawAuthLimit) : 12;
+  const rawApiLimit =
     opts.apiMaxPerMinute ??
     Number(process.env.KORTEX_API_LIMIT_1M || process.env.OMUSUBI_API_LIMIT_1M || 300);
+  const apiLimit =
+    Number.isFinite(rawApiLimit) && rawApiLimit > 0 ? Math.floor(rawApiLimit) : 300;
 
   const authBuckets = new Map<string, WindowEntry>();
   const apiBuckets = new Map<string, WindowEntry>();
@@ -102,10 +104,12 @@ export function registerSecurityAndRateLimits(
     const now = Date.now();
     const ip = getClientIp(req);
 
-    // 1. Strict Brute-Force & Bot Guard on auth endpoints + AnkiWeb credential login (excluding logout)
+    // 1. Strict Brute-Force & Bot Guard on auth endpoints + AnkiWeb credential login (excluding logout / logout-all)
     const isAuthAttempt =
       req.method === 'POST' &&
-      ((urlPath.startsWith('/api/auth/') && urlPath !== '/api/auth/logout') ||
+      ((urlPath.startsWith('/api/auth/') &&
+        urlPath !== '/api/auth/logout' &&
+        urlPath !== '/api/auth/logout-all') ||
         urlPath === '/api/ankiweb/connect');
 
     if (isAuthAttempt) {

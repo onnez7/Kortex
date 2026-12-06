@@ -27,7 +27,7 @@ import {
   type SharedDeckSummary,
   type SharedDeckImportResult,
 } from '@kortex/shared';
-import { hashPassword } from './auth.js';
+import { hashPassword, verifyPassword } from './auth.js';
 import {
   ensureDataPaths,
   mapCardRow,
@@ -107,6 +107,31 @@ export class OmusubiDatabase {
         .prepare('INSERT INTO app_migrations (key, applied_at) VALUES (?, ?)')
         .run('clear_legacy_onigiri_deck_icons_v1', now);
     }
+
+    const migratedAdmin = this.db
+      .prepare('SELECT 1 FROM app_migrations WHERE key = ?')
+      .get('migrate_admin_role_v1');
+    if (!migratedAdmin) {
+      const configured =
+        process.env.KORTEX_ADMIN_USERS ||
+        process.env.OMUSUBI_ADMIN_USERS ||
+        process.env.KORTEX_ADMIN_USER ||
+        process.env.OMUSUBI_ADMIN_USER ||
+        'admin';
+      const adminNames = configured
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+      const updateStmt = this.db.prepare(
+        'UPDATE users SET is_admin = 1 WHERE lower(username) = ?'
+      );
+      for (const name of adminNames) {
+        updateStmt.run(name);
+      }
+      this.db
+        .prepare('INSERT INTO app_migrations (key, applied_at) VALUES (?, ?)')
+        .run('migrate_admin_role_v1', now);
+    }
   }
 
   public nextUsn(userId: string): number {
@@ -178,7 +203,15 @@ export class OmusubiDatabase {
     }
 
     const defaultPass = configuredPass || 'omusubi123';
-    this.createUserWithStarterPack(defaultUser, defaultPass);
+    const created = this.createUserWithStarterPack(defaultUser, defaultPass);
+    this.db.prepare('UPDATE users SET is_admin = 1 WHERE id = ?').run(created.id);
+  }
+
+  public isUserAdmin(userId: string): boolean {
+    const row = this.db
+      .prepare('SELECT is_admin FROM users WHERE id = ?')
+      .get(userId) as { is_admin?: number } | undefined;
+    return Number(row?.is_admin || 0) === 1;
   }
 
   public createUserWithStarterPack(
@@ -325,19 +358,23 @@ export class OmusubiDatabase {
     // by matching username alone — prevents Account Takeover of local accounts such as `admin`.
     const existing = this.db
       .prepare(
-        "SELECT id, username, display_name FROM users WHERE (learnhouse_id != '' AND learnhouse_id = ?) OR (learnhouse_id != '' AND email != '' AND lower(email) = ?)"
+        "SELECT id, username, display_name, password_hash FROM users WHERE (learnhouse_id != '' AND learnhouse_id = ?) OR (learnhouse_id != '' AND email != '' AND lower(email) = ?)"
       )
       .get(params.learnhouseId, cleanEmail) as
-      | { id: string; username: string; display_name: string }
+      | { id: string; username: string; display_name: string; password_hash: string }
       | undefined;
 
     if (existing) {
+      const passwordChanged = !verifyPassword(params.passwordPlain, existing.password_hash);
+      const nextHash = passwordChanged
+        ? hashPassword(params.passwordPlain)
+        : existing.password_hash;
       this.db
         .prepare(
           "UPDATE users SET password_hash = ?, email = ?, display_name = ?, learnhouse_id = ?, avatar_url = CASE WHEN ? != '' THEN ? ELSE avatar_url END WHERE id = ?"
         )
         .run(
-          hashPassword(params.passwordPlain),
+          nextHash,
           cleanEmail,
           params.displayName || existing.display_name || existing.username,
           params.learnhouseId,
@@ -345,6 +382,9 @@ export class OmusubiDatabase {
           params.avatarUrl || '',
           existing.id
         );
+      if (passwordChanged) {
+        this.bumpUserTokenVersion(existing.id);
+      }
       const currSettings = this.getSettings(existing.id);
       if (
         params.displayName &&
@@ -1373,6 +1413,7 @@ export class OmusubiDatabase {
     description?: string;
     defaultParentPrefix?: string;
     includeSubdecks?: boolean;
+    isPublic?: boolean;
   }): SharedDeckSummary | null {
     const deck = this.getDecks(input.ownerUserId).find(
       (d) => d.id === input.deckId && !d.deleted && !d.isFiltered
@@ -1389,6 +1430,7 @@ export class OmusubiDatabase {
     const description = (input.description ?? '').trim() || deck.description || '';
     const defaultParentPrefix = (input.defaultParentPrefix ?? '').trim().replace(/^:+|:+$/g, '');
     const includeSubdecks = input.includeSubdecks ?? true;
+    const isPublic = input.isPublic ?? true;
 
     if (existing) {
       const code = String(existing.code);
@@ -1396,7 +1438,7 @@ export class OmusubiDatabase {
         .prepare(
           `UPDATE shared_decks
            SET deck_name = ?, title = ?, description = ?, default_parent_prefix = ?,
-               include_subdecks = ?, is_public = 1, updated_at = ?
+               include_subdecks = ?, is_public = ?, updated_at = ?
            WHERE code = ? AND owner_user_id = ?`
         )
         .run(
@@ -1405,6 +1447,7 @@ export class OmusubiDatabase {
           description,
           defaultParentPrefix,
           includeSubdecks ? 1 : 0,
+          isPublic ? 1 : 0,
           now,
           code,
           input.ownerUserId
@@ -1420,7 +1463,7 @@ export class OmusubiDatabase {
            code, owner_user_id, deck_id, deck_name, title, description,
            default_parent_prefix, include_subdecks, is_public, install_count,
            created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)`
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
       )
       .run(
         code,
@@ -1431,6 +1474,7 @@ export class OmusubiDatabase {
         description,
         defaultParentPrefix,
         includeSubdecks ? 1 : 0,
+        isPublic ? 1 : 0,
         now,
         now
       );

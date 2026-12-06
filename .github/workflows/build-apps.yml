@@ -29,7 +29,6 @@ jobs:
         with:
           distribution: 'zulu'
           java-version: '17'
-          cache: 'gradle'
       - name: Install dependencies, test & build web bundle
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
@@ -46,16 +45,18 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ ! -d "android" ]; then npx cap add android; fi
-          npx cap sync android
+          if [ ! -d "android" ]; then pnpm exec cap add android; fi
+          pnpm exec cap sync android
           node scripts/configure-android.mjs
           cd android
-          if ! grep -q "VERSION_17" build.gradle; then
-            printf '\nsubprojects { afterEvaluate { p -> if (p.hasProperty("android")) { p.android { compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 } } } } }\n' >> build.gradle
-          fi
           chmod +x gradlew
           if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > app/kortex-release.keystore
+            if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+              echo "Missing Android keystore secrets" >&2
+              exit 1
+            fi
+            trap 'rm -f app/kortex-release.keystore' EXIT
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > app/kortex-release.keystore
             ./gradlew assembleRelease \
               -Pandroid.injected.signing.store.file="$(pwd)/app/kortex-release.keystore" \
               -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
@@ -64,12 +65,13 @@ jobs:
             cp app/build/outputs/apk/release/app-release.apk ../Kortex-Android.apk
           else
             ./gradlew assembleDebug
-            cp app/build/outputs/apk/debug/app-debug.apk ../Kortex-Android.apk
+            cp app/build/outputs/apk/debug/app-debug.apk ../Kortex-Android-debug.apk
           fi
       - uses: actions/upload-artifact@v4
         with:
           name: Kortex-Android-APK
-          path: apps/mobile/Kortex-Android.apk
+          if-no-files-found: error
+          path: apps/mobile/Kortex-Android*.apk
 
   build-desktop:
     name: Build Desktop (${{ matrix.platform }})
@@ -92,6 +94,8 @@ jobs:
           pnpm --filter @kortex/shared build
           pnpm --filter @kortex/shared test
           pnpm --filter @kortex/web build
+          pnpm --filter @kortex/web test
+          pnpm --filter @kortex/desktop typecheck
       - name: Package Electron installers
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -99,6 +103,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Kortex-Desktop-${{ matrix.platform }}
+          if-no-files-found: error
           path: |
             apps/desktop/release/*.exe
             apps/desktop/release/*.dmg

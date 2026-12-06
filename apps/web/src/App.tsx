@@ -130,6 +130,7 @@ import {
   upsertLocalNotetype,
 } from './lib/offlineStore.js';
 import {
+  ApiHttpError,
   getAuthToken,
   getSharedDeckPublicApi,
   getStoredUsername,
@@ -251,6 +252,9 @@ export const App: React.FC = () => {
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => isTouchMobileViewport());
   const [forceClassicReviewer, setForceClassicReviewer] = useState(false);
   const mobileBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const registerMobileBackHandler = useCallback((fn: (() => boolean) | null) => {
+    mobileBackHandlerRef.current = fn;
+  }, []);
 
   // Sync state
   const [isSyncing, setIsSyncing] = useState(false);
@@ -324,6 +328,14 @@ export const App: React.FC = () => {
         await performDeltaSync(forceFull);
         await refreshFromLocal();
       } catch (err) {
+        if (err instanceof ApiHttpError && err.status === 401) {
+          await logoutApi().catch(() => undefined);
+          await clearLocalSessionData().catch(() => undefined);
+          setIsAuthenticated(false);
+          setUsername('');
+          if (!isPublicWebDeployment()) setAuthOpen(true);
+          return;
+        }
         console.warn('Sync offline ou temporariamente indisponível:', err);
       } finally {
         setIsSyncing(false);
@@ -469,6 +481,42 @@ export const App: React.FC = () => {
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? true;
   }, [settings.themeMode]);
 
+  const isImmersiveStudying =
+    (studyDeckId !== undefined || virtualStudyCardIds !== null) &&
+    isMobileViewport &&
+    !forceClassicReviewer &&
+    Boolean(settings.mobileSettings?.immersiveStudyMode);
+
+  const themeVarsKey = useMemo(
+    () =>
+      JSON.stringify({
+        language: settings.language,
+        themeName: settings.themeName,
+        customThemes: settings.customThemes,
+        surfaceBlur: settings.surfaceBlur,
+        surfaceOpacity: settings.surfaceOpacity,
+        borderRadius: settings.borderRadius,
+        wallpaperLight: settings.wallpaperLight,
+        wallpaperDark: settings.wallpaperDark,
+        typography: settings.typography,
+        menuStyle: settings.menuStyle,
+        sidebarStyle: settings.sidebarStyle,
+      }),
+    [
+      settings.language,
+      settings.themeName,
+      settings.customThemes,
+      settings.surfaceBlur,
+      settings.surfaceOpacity,
+      settings.borderRadius,
+      settings.wallpaperLight,
+      settings.wallpaperDark,
+      settings.typography,
+      settings.menuStyle,
+      settings.sidebarStyle,
+    ]
+  );
+
   useEffect(() => {
     const vars = resolveThemeCssVariables(settings, isDark);
     const root = document.documentElement;
@@ -477,8 +525,8 @@ export const App: React.FC = () => {
       root.style.setProperty(key, value);
     }
     const bgHex = vars['--bg'] || (isDark ? '#171822' : '#f4f6fb');
-    void syncNativeStatusBar(bgHex, isDark, false);
-  }, [settings, isDark]);
+    void syncNativeStatusBar(bgHex, isDark, isImmersiveStudying);
+  }, [themeVarsKey, isDark, isImmersiveStudying]);
 
   // Track viewport changes for automatic Mobile-First Reviewer on phones/tablets
   useEffect(() => {
@@ -509,6 +557,13 @@ export const App: React.FC = () => {
       }
     },
     onBackButton: () => {
+      if (isDownloadsPage) {
+        setIsDownloadsPage(false);
+        if (typeof window !== 'undefined' && /^\/downloads/i.test(window.location.pathname)) {
+          window.history.replaceState({}, '', '/');
+        }
+        return true;
+      }
       if (pendingDeleteDeck) {
         setPendingDeleteDeck(null);
         return true;
@@ -1091,9 +1146,7 @@ export const App: React.FC = () => {
               }
               await refreshFromLocal();
             }}
-            onRegisterBackHandler={(fn) => {
-              mobileBackHandlerRef.current = fn;
-            }}
+            onRegisterBackHandler={registerMobileBackHandler}
           />
         </Suspense>
       ) : (
@@ -1412,11 +1465,8 @@ export const App: React.FC = () => {
                 }}
                 onOpenDeckOptions={(deck) => setDeckOptionsTarget(deck)}
                 onOpenShareDeck={(deck) => setShareDeckTarget(deck)}
-                onDeleteDeck={async (deck) => {
-                  if (selectedDeckId === deck.id) setSelectedDeckId(null);
-                  await deleteLocalDeck(deck.id);
-                  await refreshFromLocal();
-                  if (getAuthToken()) void handleSync(false);
+                onDeleteDeck={(deck) => {
+                  setPendingDeleteDeck(deck);
                 }}
                 onEditNote={(note) => {
                   const noteCard = cards.find((c) => !c.deleted && c.noteId === note.id);

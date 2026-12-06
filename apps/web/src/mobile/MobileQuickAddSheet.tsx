@@ -46,12 +46,10 @@ export const MobileQuickAddSheet: React.FC<MobileQuickAddSheetProps> = ({
   );
 
   const clozeNt = useMemo(
-    () =>
-      notetypes.find((n) => n.id === 'nt-cloze') ||
-      notetypes.find((n) => n.kind === 'cloze') ||
-      basicNt,
-    [notetypes, basicNt]
+    () => notetypes.find((n) => n.id === 'nt-cloze') || notetypes.find((n) => n.kind === 'cloze'),
+    [notetypes]
   );
+  const hasClozeNotetype = Boolean(clozeNt);
 
   const [mode, setMode] = useState<'basic' | 'cloze'>('basic');
   const [deckId, setDeckId] = useState<string>('');
@@ -61,22 +59,67 @@ export const MobileQuickAddSheet: React.FC<MobileQuickAddSheetProps> = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const frontRef = useRef<HTMLTextAreaElement | null>(null);
+  const wasOpenRef = useRef(false);
+  const focusTimerRef = useRef<number | null>(null);
+
+  const scheduleFocusFront = (delayMs: number) => {
+    if (focusTimerRef.current !== null) {
+      window.clearTimeout(focusTimerRef.current);
+    }
+    focusTimerRef.current = window.setTimeout(() => {
+      focusTimerRef.current = null;
+      frontRef.current?.focus();
+    }, delayMs);
+  };
+
+  useEffect(() => {
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      if (focusTimerRef.current !== null) {
+        window.clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = null;
+      }
+      return;
+    }
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      const validInitial = activeDecks.find((d) => d.id === initialDeckId)?.id;
+      setDeckId(validInitial || activeDecks[0]?.id || '');
+      if (!hasClozeNotetype) setMode('basic');
+      setError(null);
+      scheduleFocusFront(60);
+    } else if (deckId && !activeDecks.some((d) => d.id === deckId)) {
+      setDeckId(activeDecks[0]?.id || '');
+    }
+  }, [isOpen, initialDeckId, activeDecks, deckId, hasClozeNotetype]);
 
   useEffect(() => {
     if (!isOpen) return;
-    const validInitial = activeDecks.find((d) => d.id === initialDeckId)?.id;
-    setDeckId(validInitial || activeDecks[0]?.id || '');
-    setError(null);
-    setTimeout(() => frontRef.current?.focus(), 60);
-  }, [isOpen, initialDeckId, activeDecks]);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, saving, onClose]);
 
   if (!isOpen) return null;
 
   const nextClozeIndex = () => {
     const matches = Array.from(front.matchAll(/\{\{c(\d+)::/gi)).map((m) => Number(m[1]));
-    const maxNum = matches.length > 0 ? Math.max(...matches) : 0;
-    return maxNum + 1;
+    const valid = matches.filter((n) => n >= 1 && n <= 99);
+    const maxNum = valid.length > 0 ? Math.max(...valid) : 0;
+    return Math.min(99, maxNum + 1);
   };
+
+  const plainTextToCardHtml = (raw: string): string =>
+    raw
+      .trim()
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/\r?\n/g, '<br>');
 
   const insertCloze = () => {
     const num = nextClozeIndex();
@@ -108,6 +151,16 @@ export const MobileQuickAddSheet: React.FC<MobileQuickAddSheetProps> = ({
       setError(mode === 'cloze' ? 'Digite o texto do cartão.' : 'Preencha a frente do cartão.');
       return;
     }
+    if (mode === 'cloze') {
+      if (!clozeNt) {
+        setError('Nenhum modelo Cloze disponível neste baralho.');
+        return;
+      }
+      if (!/\{\{c([1-9]\d?)::/i.test(front)) {
+        setError('Adicione pelo menos uma omissão {{c1::...}} antes de salvar.');
+        return;
+      }
+    }
     const targetNt = mode === 'cloze' ? clozeNt : basicNt;
     if (!targetNt) {
       setError('Nenhum modelo de nota disponível.');
@@ -115,9 +168,11 @@ export const MobileQuickAddSheet: React.FC<MobileQuickAddSheetProps> = ({
     }
 
     const fieldCount = Math.max(2, targetNt.fields?.length || 2);
+    const frontHtml = plainTextToCardHtml(front);
+    const backHtml = plainTextToCardHtml(back);
     const fields = Array.from({ length: fieldCount }, (_, idx) => {
-      if (idx === 0) return front.trim();
-      if (idx === 1) return back.trim();
+      if (idx === 0) return frontHtml;
+      if (idx === 1) return backHtml;
       return '';
     });
 
@@ -140,10 +195,11 @@ export const MobileQuickAddSheet: React.FC<MobileQuickAddSheetProps> = ({
         setFront('');
         setBack('');
         onToast('Cartão adicionado!');
-        setTimeout(() => frontRef.current?.focus(), 40);
+        scheduleFocusFront(40);
       } else {
         setFront('');
         setBack('');
+        setTagsRaw('');
         onToast('Cartão salvo!');
         onClose();
       }
@@ -157,7 +213,9 @@ export const MobileQuickAddSheet: React.FC<MobileQuickAddSheetProps> = ({
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm"
-      onClick={onClose}
+      onClick={() => {
+        if (!saving) onClose();
+      }}
     >
       <div
         role="dialog"
@@ -256,8 +314,9 @@ export const MobileQuickAddSheet: React.FC<MobileQuickAddSheetProps> = ({
               </button>
               <button
                 type="button"
+                disabled={!hasClozeNotetype}
                 onClick={() => setMode('cloze')}
-                className="py-2 rounded-lg text-xs font-bold transition-all cursor-pointer"
+                className="py-2 rounded-lg text-xs font-bold transition-all cursor-pointer disabled:opacity-40"
                 style={
                   mode === 'cloze'
                     ? { background: 'var(--accent-color)', color: 'var(--accent-fg)' }

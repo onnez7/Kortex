@@ -131,21 +131,23 @@ const CARD_ALLOWED_ATTR = [
 function sanitizeInlineStyleValue(rawStyle: string, isIoSvg: boolean): string {
   if (!rawStyle) return '';
   const safeDecls: string[] = [];
-  for (const decl of rawStyle.split(';')) {
+  const decommented = rawStyle.replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const decl of decommented.split(';')) {
     const colonIdx = decl.indexOf(':');
     if (colonIdx <= 0) continue;
     const prop = decl.slice(0, colonIdx).trim().toLowerCase();
     const val = decl.slice(colonIdx + 1).trim();
     if (!prop || !val) continue;
     if (
-      /(?:url\s*\(|expression\s*\(|@import|behavior\s*:|-moz-binding)/i.test(decl)
+      /\\/.test(decl) ||
+      /(?:url\s*\(|image-set\s*\(|expression\s*\(|@import|behavior\s*:|-moz-binding)/i.test(decl)
     ) {
       continue;
     }
     if (prop === 'position') {
-      const lowerVal = val.toLowerCase();
-      if (lowerVal === 'fixed' || lowerVal === 'sticky') continue;
-      if (lowerVal === 'absolute' && !isIoSvg) continue;
+      const normalizedPos = val.replace(/\s*!important\s*$/i, '').trim().toLowerCase();
+      if (/^(?:fixed|sticky)\b/.test(normalizedPos)) continue;
+      if (/^absolute\b/.test(normalizedPos) && !isIoSvg) continue;
     }
     if (prop === 'z-index') continue;
     if ((prop === 'inset' || prop === 'top' || prop === 'left' || prop === 'right' || prop === 'bottom') && !isIoSvg) {
@@ -161,14 +163,15 @@ function ensureDomPurifyHooks(): void {
   if (hookInstalled || typeof window === 'undefined') return;
   hookInstalled = true;
   DOMPurify.addHook('afterSanitizeAttributes', (node) => {
-    if ('target' in node && node.getAttribute('target') === '_blank') {
+    if ('target' in node && (node.getAttribute('target') || '').toLowerCase() === '_blank') {
       node.setAttribute('rel', 'noopener noreferrer');
     }
     if ('getAttribute' in node && typeof node.getAttribute === 'function') {
       const rawStyle = node.getAttribute('style');
       if (rawStyle !== null) {
         const cls = node.getAttribute('class') || '';
-        const isIoSvg = /\b(?:kortex|omusubi)-io-svg\b/.test(cls);
+        const tag = (node.tagName || '').toLowerCase();
+        const isIoSvg = tag === 'svg' && /\b(?:kortex|omusubi)-io-svg\b/.test(cls);
         const cleaned = sanitizeInlineStyleValue(rawStyle, isIoSvg);
         if (cleaned) {
           node.setAttribute('style', cleaned);
@@ -198,6 +201,17 @@ export function sanitizeCardHtml(rawHtml: string): string {
   });
 }
 
+function decodeCssEscapes(input: string): string {
+  return input.replace(/\\([0-9a-fA-F]{1,6})\s?|\\([^\r\n\f])/g, (_, hex: string, ch: string) => {
+    if (hex) {
+      const cp = Number.parseInt(hex, 16);
+      if (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return '\uFFFD';
+      return String.fromCodePoint(cp);
+    }
+    return ch ?? '';
+  });
+}
+
 /**
  * Sanitizes untrusted card or note CSS before assigning to `<style>.textContent`.
  * Prevents `</style>` breakout, `@import` data exfiltration, legacy expression/behavior vectors,
@@ -205,13 +219,19 @@ export function sanitizeCardHtml(rawHtml: string): string {
  */
 export function sanitizeCardCss(rawCss: string): string {
   if (!rawCss) return '';
-  return rawCss
-    .replace(/<\/?style\b[^>]*>/gi, '')
+  let css = decodeCssEscapes(rawCss.replace(/\/\*[\s\S]*?\*\//g, '')).replace(/\\/g, '');
+  let prev = '';
+  while (css !== prev) {
+    prev = css;
+    css = css.replace(/<\/?style\b[^>]*>/gi, '');
+  }
+  return css
     .replace(/@import\b[^;]*;?/gi, '')
     .replace(/expression\s*\([^)]*\)/gi, '')
     .replace(/behavior\s*:[^;]*;?/gi, '')
     .replace(/-moz-binding\s*:[^;]*;?/gi, '')
-    .replace(/url\s*\(\s*['"]?\s*(?:https?:|\/\/|javascript:)[^)]*\)/gi, 'none');
+    .replace(/image-set\s*\([^)]*\)/gi, 'none')
+    .replace(/url\s*\(\s*['"]?\s*(?:https?:|\/\/|javascript:|data:image\/svg\+xml)[^)]*\)/gi, 'none');
 }
 
 /**

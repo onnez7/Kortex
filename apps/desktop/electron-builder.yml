@@ -22,9 +22,11 @@ protocols:
 fileAssociations:
   - ext: apkg
     name: Anki Deck Package
+    mimeType: application/x-anki-package
     role: Viewer
   - ext: colpkg
     name: Anki Collection Package
+    mimeType: application/x-anki-collection
     role: Viewer
 win:
   icon: assets/icon.ico
@@ -35,13 +37,15 @@ win:
     - target: portable
       arch:
         - x64
-  artifactName: Kortex-Setup-${version}-${arch}.${ext}
 nsis:
+  artifactName: Kortex-Setup-${version}-${arch}.${ext}
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: Kortex
+portable:
+  artifactName: Kortex-Portable-${version}-${arch}.${ext}
 mac:
   icon: assets/icon.png
   category: public.app-category.education
@@ -54,7 +58,8 @@ mac:
 linux:
   icon: assets/icon.png
   category: Education
-  maintainer: Kortex
+  maintainer: Kortex <dev@orizn.digital>
+  executableName: kortex
   target:
     - target: AppImage
       arch:
@@ -63,3 +68,5 @@ linux:
       arch:
         - x64
   artifactName: Kortex-${version}-${arch}.${ext}
+deb:
+  packageName: kortex

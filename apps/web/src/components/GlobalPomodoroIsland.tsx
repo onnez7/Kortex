@@ -368,7 +368,9 @@ export const PomodoroInlinePill: React.FC = () => {
 /**
  * Non-overlapping slim docked top bar for mobile dashboard/views (only renders when Pomodoro is enabled).
  */
-export const PomodoroMobileTopBar: React.FC = () => {
+export const PomodoroMobileTopBar: React.FC<{ hasTopSafeArea?: boolean }> = ({
+  hasTopSafeArea = false,
+}) => {
   const pomo = usePomodoro();
   if (!pomo || !pomo.enabled) return null;
 
@@ -377,7 +379,7 @@ export const PomodoroMobileTopBar: React.FC = () => {
 
   return (
     <div
-      className="md:hidden sticky top-0 z-20 w-full px-3.5 py-2 border-b flex items-center justify-between gap-2 text-xs"
+      className={`${hasTopSafeArea ? 'kortex-mobile-safe-top ' : ''}sticky top-0 z-20 w-full px-3.5 py-2 border-b flex items-center justify-between gap-2 text-xs`}
       style={{
         background: 'var(--sidebar-glass)',
         borderColor: 'var(--border-glass)',

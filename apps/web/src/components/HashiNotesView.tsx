@@ -231,7 +231,7 @@ export const HashiNotesView: React.FC<HashiNotesViewProps> = ({
   return (
     <div className="max-w-6xl mx-auto py-5 px-4 sm:px-6 pb-24 md:pb-10 text-xs space-y-4">
       {st?.hashiCustomCss && (
-        <style>{`.oni-hashi-note-card { ${sanitizeCardCss(st.hashiCustomCss)} }`}</style>
+        <style>{`.oni-hashi-note-card { ${sanitizeCardCss(st.hashiCustomCss).replace(/[{}]/g, '')} }`}</style>
       )}
 
       {/* Top Bar */}

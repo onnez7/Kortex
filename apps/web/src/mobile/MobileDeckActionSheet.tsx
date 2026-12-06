@@ -26,7 +26,7 @@ import {
   type Note,
   type UserSettings,
 } from '@kortex/shared';
-import { getApkgExportUrl, resolveMediaUrl } from '../lib/apiClient.js';
+import { downloadApkgExportApi, resolveMediaUrl } from '../lib/apiClient.js';
 import { triggerHaptic } from '../lib/nativeBridge.js';
 import {
   cacheMediaFilesOffline,
@@ -91,6 +91,7 @@ export const MobileDeckActionSheet: React.FC<MobileDeckActionSheetProps> = ({
     done: number;
     total: number;
   } | null>(null);
+  const [busyAction, setBusyAction] = useState<'favorite' | 'unbury' | 'export' | null>(null);
 
   if (!node) return null;
 
@@ -238,7 +239,7 @@ export const MobileDeckActionSheet: React.FC<MobileDeckActionSheetProps> = ({
         </button>
 
         {/* Per-Deck Offline Media Cache */}
-        {mediaFilenames.length > 0 && (
+        {mediaFilenames.length > 0 && isAuthenticated && (
           <div
             className="p-3.5 rounded-2xl border space-y-2.5"
             style={{
@@ -344,14 +345,21 @@ export const MobileDeckActionSheet: React.FC<MobileDeckActionSheetProps> = ({
 
           <button
             type="button"
+            disabled={busyAction !== null}
             onClick={() => {
               void triggerHaptic('light', mobile.hapticsIntensity);
-              void onToggleFavorite(deck).then(() => {
-                onToast(deck.favorite ? 'Removido dos favoritos' : 'Adicionado aos favoritos');
-                onClose();
-              });
+              setBusyAction('favorite');
+              void onToggleFavorite(deck)
+                .then(() => {
+                  onToast(deck.favorite ? 'Removido dos favoritos' : 'Adicionado aos favoritos');
+                  onClose();
+                })
+                .catch((err) =>
+                  onToast(err instanceof Error ? err.message : 'Erro ao atualizar favorito.')
+                )
+                .finally(() => setBusyAction(null));
             }}
-            className="min-h-[48px] px-3 rounded-2xl border flex items-center gap-2.5 text-xs font-semibold text-left cursor-pointer"
+            className="min-h-[48px] px-3 rounded-2xl border flex items-center gap-2.5 text-xs font-semibold text-left cursor-pointer disabled:opacity-50"
             style={{ background: 'var(--surface-glass)', borderColor: 'var(--border-glass)' }}
           >
             <Star
@@ -405,13 +413,20 @@ export const MobileDeckActionSheet: React.FC<MobileDeckActionSheetProps> = ({
           {(counts.buriedCount || 0) > 0 && (
             <button
               type="button"
+              disabled={busyAction !== null}
               onClick={() => {
-                void onUnburyDeck(deck.id).then(() => {
-                  onToast(`${counts.buriedCount} cartões desenterrados`);
-                  onClose();
-                });
+                setBusyAction('unbury');
+                void onUnburyDeck(deck.id)
+                  .then(() => {
+                    onToast(`${counts.buriedCount} cartões desenterrados`);
+                    onClose();
+                  })
+                  .catch((err) =>
+                    onToast(err instanceof Error ? err.message : 'Erro ao desenterrar cartões.')
+                  )
+                  .finally(() => setBusyAction(null));
               }}
-              className="min-h-[48px] px-3 rounded-2xl border flex items-center gap-2.5 text-xs font-semibold text-left cursor-pointer"
+              className="min-h-[48px] px-3 rounded-2xl border flex items-center gap-2.5 text-xs font-semibold text-left cursor-pointer disabled:opacity-50"
               style={{ background: 'var(--surface-glass)', borderColor: 'var(--border-glass)' }}
             >
               <RotateCcw className="w-4 h-4 shrink-0" />
@@ -419,16 +434,28 @@ export const MobileDeckActionSheet: React.FC<MobileDeckActionSheetProps> = ({
             </button>
           )}
 
-          {isAuthenticated && (
-            <a
-              href={getApkgExportUrl(deck.id)}
-              onClick={onClose}
-              className="min-h-[48px] px-3 rounded-2xl border flex items-center gap-2.5 text-xs font-semibold text-left"
+          {isAuthenticated && !deck.isFiltered && (
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => {
+                setBusyAction('export');
+                void downloadApkgExportApi(deck.id)
+                  .then(() => {
+                    onToast('Exportação .apkg iniciada!');
+                    onClose();
+                  })
+                  .catch((err) =>
+                    onToast(err instanceof Error ? err.message : 'Erro ao exportar .apkg.')
+                  )
+                  .finally(() => setBusyAction(null));
+              }}
+              className="min-h-[48px] px-3 rounded-2xl border flex items-center gap-2.5 text-xs font-semibold text-left cursor-pointer disabled:opacity-50"
               style={{ background: 'var(--surface-glass)', borderColor: 'var(--border-glass)' }}
             >
               <Download className="w-4 h-4 shrink-0" />
               <span>Exportar .apkg</span>
-            </a>
+            </button>
           )}
         </div>
 

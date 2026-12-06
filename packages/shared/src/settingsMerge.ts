@@ -98,9 +98,17 @@ export function normalizeUserSettings(raw?: Partial<UserSettings>): UserSettings
   const defaults = createDefaultUserSettings();
   if (!raw) return defaults;
 
-  const existingWidgets = Array.isArray(raw.bentoWidgets) ? [...raw.bentoWidgets] : [];
+  const existingWidgets = Array.isArray(raw.bentoWidgets)
+    ? raw.bentoWidgets.filter(
+        (w): w is NonNullable<UserSettings['bentoWidgets']>[number] =>
+          Boolean(w && typeof w === 'object' && typeof w.id === 'string' && w.id.trim())
+      )
+    : [];
   const seenIds = new Set(existingWidgets.map((w) => w.id));
-  let maxOrder = existingWidgets.reduce((m, w) => Math.max(m, w.order), 0);
+  let maxOrder = existingWidgets.reduce(
+    (m, w) => Math.max(m, typeof w.order === 'number' && Number.isFinite(w.order) ? w.order : 0),
+    0
+  );
   for (const defW of defaults.bentoWidgets) {
     if (!seenIds.has(defW.id)) {
       existingWidgets.push({ ...defW, order: ++maxOrder });

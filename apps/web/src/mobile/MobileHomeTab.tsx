@@ -62,7 +62,9 @@ function loadExpandedIds(): Record<string, boolean> {
   try {
     const raw = localStorage.getItem(EXPANDED_STORAGE_KEY);
     if (!raw) return {};
-    return JSON.parse(raw) as Record<string, boolean>;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as Record<string, boolean>;
   } catch {
     return {};
   }
@@ -141,7 +143,8 @@ export const MobileHomeTab: React.FC<MobileHomeTabProps> = ({
 
   const toggleExpand = (deckId: string) => {
     setExpanded((prev) => {
-      const next = { ...prev, [deckId]: prev[deckId] === false ? true : !prev[deckId] };
+      const current = prev[deckId] ?? true;
+      const next = { ...prev, [deckId]: !current };
       try {
         localStorage.setItem(EXPANDED_STORAGE_KEY, JSON.stringify(next));
       } catch {

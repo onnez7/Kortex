@@ -281,27 +281,30 @@ export async function clearOfflineMediaCache(): Promise<void> {
   if (!isCacheSupported()) return;
   await caches.delete(CACHE_NAME).catch(() => {});
   await caches.delete('omusubi-offline-media-v1').catch(() => {});
+  await caches.delete('kortex-media-runtime').catch(() => {});
 }
 
 /**
  * Hydrates `<img>` elements referencing `/api/media/...` inside a ShadowRoot or Light DOM container
- * from Cache Storage (so downloaded media renders offline even inside Capacitor/Tauri shells).
- * Returns a cleanup function that cancels pending reads and revokes created Blob URLs.
+ * from Cache Storage (so downloaded media renders offline even inside Capacitor/Electron shells).
+ * Returns a cleanup function that cancels pending reads, restores original URLs, and revokes Blob URLs.
  */
 export function hydrateContainerOfflineMedia(root: ShadowRoot | HTMLElement | null): () => void {
   if (!root || !isCacheSupported()) return () => undefined;
-  const imgs = Array.from(root.querySelectorAll<HTMLImageElement>('img[src*="/api/media/"]'));
+  const imgs = Array.from(
+    root.querySelectorAll<HTMLImageElement>('img[data-kortex-media-src], img[src*="/api/media/"]')
+  );
   if (imgs.length === 0) return () => undefined;
 
   let cancelled = false;
-  const createdUrls: string[] = [];
+  const hydrated: Array<{ img: HTMLImageElement; origSrc: string; objectUrl: string }> = [];
 
   void (async () => {
     try {
       const cache = await caches.open(CACHE_NAME);
       for (const img of imgs) {
         if (cancelled) break;
-        const src = img.getAttribute('src') || '';
+        const src = img.dataset.kortexMediaSrc || img.getAttribute('src') || '';
         const markerIdx = src.indexOf('/api/media/');
         if (markerIdx < 0) continue;
         const rawPart = src.slice(markerIdx + '/api/media/'.length).split('?')[0].split('#')[0];
@@ -312,7 +315,8 @@ export function hydrateContainerOfflineMedia(root: ShadowRoot | HTMLElement | nu
         const blob = await hit.blob();
         if (cancelled) break;
         const objectUrl = URL.createObjectURL(blob);
-        createdUrls.push(objectUrl);
+        img.dataset.kortexMediaSrc = src;
+        hydrated.push({ img, origSrc: src, objectUrl });
         img.src = objectUrl;
       }
     } catch {
@@ -322,9 +326,12 @@ export function hydrateContainerOfflineMedia(root: ShadowRoot | HTMLElement | nu
 
   return () => {
     cancelled = true;
-    for (const url of createdUrls) {
+    for (const entry of hydrated) {
       try {
-        URL.revokeObjectURL(url);
+        if (entry.img.src === entry.objectUrl) {
+          entry.img.src = entry.origSrc;
+        }
+        URL.revokeObjectURL(entry.objectUrl);
       } catch {
         // ignore
       }

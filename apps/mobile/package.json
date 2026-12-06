@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "sync": "pnpm --filter @kortex/web build && cap sync && node scripts/configure-android.mjs",
+    "sync": "pnpm --filter @kortex/shared build && pnpm --filter @kortex/web build && cap sync && node scripts/configure-android.mjs",
     "configure:android": "node scripts/configure-android.mjs",
     "android:init": "cap add android && node scripts/configure-android.mjs",
     "android:open": "cap open android",

@@ -296,8 +296,10 @@ export async function scheduleMobileNotifications(mobile: MobileAppSettings): Pr
     }
 
     const [hhRaw, mmRaw] = (mobile.dailyReminderTime || '20:00').split(':');
-    const hour = Math.max(0, Math.min(23, Number(hhRaw) || 20));
-    const minute = Math.max(0, Math.min(59, Number(mmRaw) || 0));
+    const parsedHour = Number(hhRaw);
+    const parsedMinute = Number(mmRaw);
+    const hour = Math.max(0, Math.min(23, Number.isFinite(parsedHour) ? parsedHour : 20));
+    const minute = Math.max(0, Math.min(59, Number.isFinite(parsedMinute) ? parsedMinute : 0));
 
     const notifications: Array<Record<string, unknown>> = [];
     if (mobile.dailyReminderEnabled) {
@@ -454,12 +456,13 @@ export function registerNativeLifecycle(handlers: {
     });
   }
 
-  const onVisibility = () => {
-    if (disposed) return;
-    if (document.visibilityState === 'visible') handlers.onResume?.();
-    else handlers.onPause?.();
-  };
-  if (typeof document !== 'undefined') {
+  const hasNativeAppLifecycle = Boolean(plugins.App?.addListener);
+  if (typeof document !== 'undefined' && !hasNativeAppLifecycle) {
+    const onVisibility = () => {
+      if (disposed) return;
+      if (document.visibilityState === 'visible') handlers.onResume?.();
+      else handlers.onPause?.();
+    };
     document.addEventListener('visibilitychange', onVisibility);
     removers.push(() => document.removeEventListener('visibilitychange', onVisibility));
   }

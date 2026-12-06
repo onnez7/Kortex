@@ -20,5 +20,7 @@ apps/mobile
 .env.*
 docker/.env
 docker/.env.*
+rclone.conf
+docker/rclone.conf
 !.env.example
 !docker/.env.example

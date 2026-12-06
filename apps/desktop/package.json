@@ -4,7 +4,12 @@
   "private": true,
   "type": "commonjs",
   "license": "GPL-3.0-only",
-  "author": "Kortex",
+  "author": "Kortex <dev@orizn.digital>",
+  "homepage": "https://anki.orizn.digital",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/onnez7/Kortex.git"
+  },
   "description": "Kortex Desktop App (Electron — Windows, macOS & Linux)",
   "main": "dist/main.js",
   "scripts": {

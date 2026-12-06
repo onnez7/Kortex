@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import {
   CalendarClock,
   Edit3,
@@ -15,7 +15,22 @@ import {
 } from 'lucide-react';
 import type { Card, Deck, MobileHapticsIntensity, Note } from '@kortex/shared';
 import { triggerHaptic } from '../lib/nativeBridge.js';
-import { extractSafePlainText } from '../lib/sanitizeHtml.js';
+
+function stripHtmlFast(raw: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 export type MobileSubViewId = 'browser' | 'hashi' | 'prep' | 'games' | 'fullStats' | 'social';
 
@@ -45,6 +60,7 @@ export const MobileExploreTab: React.FC<MobileExploreTabProps> = ({
   onOpenSubView,
 }) => {
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
 
   const deckNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -64,37 +80,48 @@ export const MobileExploreTab: React.FC<MobileExploreTabProps> = ({
     return map;
   }, [cards]);
 
-  const searchResults = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return [];
-    const out: Array<{
+  const searchableNotes = useMemo(() => {
+    const items: Array<{
       note: Note;
       card?: Card;
       deckName: string;
       front: string;
       back: string;
+      haystack: string;
     }> = [];
-
     for (const note of notes) {
       if (note.deleted) continue;
       const card = cardByNoteId.get(note.id);
       if (!card) continue;
       const deckName = deckNameById.get(card.deckId) || 'Baralho';
-      const front = extractSafePlainText(note.fields[0] || '');
-      const back = extractSafePlainText(note.fields[1] || '');
-      const tagsStr = (note.tags || []).join(' ').toLowerCase();
-      if (
-        front.toLowerCase().includes(q) ||
-        back.toLowerCase().includes(q) ||
-        deckName.toLowerCase().includes(q) ||
-        tagsStr.includes(q)
-      ) {
-        out.push({ note, card, deckName, front, back });
+      const front = stripHtmlFast(note.fields[0] || '');
+      const back = stripHtmlFast(note.fields[1] || '');
+      const extra = note.fields.slice(2).map(stripHtmlFast).join(' ');
+      const tagsStr = (note.tags || []).join(' ');
+      items.push({
+        note,
+        card,
+        deckName,
+        front,
+        back,
+        haystack: `${front} ${back} ${extra} ${deckName} ${tagsStr}`.toLowerCase(),
+      });
+    }
+    return items;
+  }, [notes, cardByNoteId, deckNameById]);
+
+  const searchResults = useMemo(() => {
+    const q = deferredQuery.trim().toLowerCase();
+    if (!q) return [];
+    const out: typeof searchableNotes = [];
+    for (const item of searchableNotes) {
+      if (item.haystack.includes(q)) {
+        out.push(item);
         if (out.length >= 30) break;
       }
     }
     return out;
-  }, [query, notes, cardByNoteId, deckNameById]);
+  }, [deferredQuery, searchableNotes]);
 
   const tools: Array<{
     title: string;
@@ -151,7 +178,7 @@ export const MobileExploreTab: React.FC<MobileExploreTabProps> = ({
       <header className="kortex-mobile-safe-top space-y-1">
         <h1 className="text-xl font-extrabold tracking-tight">Explorar & Ferramentas</h1>
         <p className="text-xs" style={{ color: 'var(--fg-subtle)' }}>
-          Pesquise seus {notes.filter((n) => !n.deleted).length} cartões offline ou abra módulos Kortex.
+          Pesquise suas {searchableNotes.length} notas offline ou abra módulos Kortex.
         </p>
       </header>
 

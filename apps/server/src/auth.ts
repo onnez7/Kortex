@@ -14,7 +14,14 @@ export function getJwtSecret(): string {
   const configured = (process.env.KORTEX_JWT_SECRET || process.env.OMUSUBI_JWT_SECRET)?.trim();
   const isProd = process.env.NODE_ENV === 'production';
 
-  if (configured && configured.length >= 16 && (!isProd || (!INSECURE_PLACEHOLDERS.has(configured) && configured.length >= 32))) {
+  if (
+    configured &&
+    configured.length >= 16 &&
+    (!isProd ||
+      (!INSECURE_PLACEHOLDERS.has(configured) &&
+        !configured.toUpperCase().startsWith('SUBSTITUA_') &&
+        configured.length >= 32))
+  ) {
     return configured;
   }
 

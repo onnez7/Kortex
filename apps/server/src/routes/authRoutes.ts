@@ -64,12 +64,11 @@ export async function registerAuthRoutes(
 
     const localUser = db.findUserByUsername(body.username);
 
-    // 1. Pure local accounts (no learnhouse_id) authenticate directly against local scrypt hash
-    if (
-      localUser &&
-      !localUser.learnhouse_id &&
-      verifyPassword(body.password, localUser.password_hash)
-    ) {
+    // 1. Pure local accounts (no learnhouse_id) authenticate strictly locally — never forward admin/local passwords upstream
+    if (localUser && !localUser.learnhouse_id) {
+      if (!verifyPassword(body.password, localUser.password_hash)) {
+        return reply.code(401).send({ error: 'E-mail/usuário ou senha inválidos.' });
+      }
       const token = signJwt(
         localUser.id,
         localUser.username,

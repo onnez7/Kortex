@@ -12,7 +12,11 @@ import { registerApkgRoutes } from './routes/apkgRoutes.js';
 import { registerAnkiWebRoutes } from './routes/ankiwebRoutes.js';
 import { registerSocialRoutes } from './routes/socialRoutes.js';
 import { registerShareRoutes } from './routes/shareRoutes.js';
-import { registerSecurityAndRateLimits, type RateLimitOptions } from './rateLimiter.js';
+import {
+  parseTrustProxy,
+  registerSecurityAndRateLimits,
+  type RateLimitOptions,
+} from './rateLimiter.js';
 
 export async function createServer(
   options: { dataDir?: string; logger?: boolean; rateLimits?: RateLimitOptions } = {}
@@ -25,8 +29,7 @@ export async function createServer(
 
   const db = new OmusubiDatabase(options.dataDir);
   const isProd = process.env.NODE_ENV === 'production';
-  const trustProxyEnv = (process.env.KORTEX_TRUST_PROXY || process.env.OMUSUBI_TRUST_PROXY || '').trim().toLowerCase();
-  const trustProxy = trustProxyEnv === 'false' ? false : trustProxyEnv === 'true' ? true : isProd;
+  const trustProxy = parseTrustProxy();
 
   const loggerOption =
     options.logger === false

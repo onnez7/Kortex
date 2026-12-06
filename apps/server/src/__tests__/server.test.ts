@@ -1368,3 +1368,106 @@ test('Fase 1 Security: POST /api/auth/logout-all bumps token_version and immedia
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('Audit Onda 2: private share isPublic:false, PUT /api/settings malformed payload resilience, DB is_admin & SUBSTITUA_ secret guard', async () => {
+  const prevNodeEnv = process.env.NODE_ENV;
+  const prevSecret = process.env.KORTEX_JWT_SECRET;
+  try {
+    process.env.NODE_ENV = 'production';
+    process.env.KORTEX_JWT_SECRET =
+      'SUBSTITUA_POR_UM_SEGREDO_ALEATORIO_COM_64_CARACTERES_MINIMO';
+    assert.throws(() => getJwtSecret(), /FATAL SECURITY/);
+  } finally {
+    process.env.NODE_ENV = prevNodeEnv;
+    if (prevSecret === undefined) delete process.env.KORTEX_JWT_SECRET;
+    else process.env.KORTEX_JWT_SECRET = prevSecret;
+  }
+
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kortex-audit-onda2-'));
+  const { app, db } = await createServer({ dataDir: tempDir, logger: false });
+  try {
+    const reg = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: { username: 'regular_user', password: 'password123' },
+    });
+    assert.equal(reg.statusCode, 200);
+    const { token, user } = reg.json() as { token: string; user: { id: string } };
+    const headers = { authorization: `Bearer ${token}` };
+
+    assert.equal(db.isUserAdmin(user.id), false);
+    const backupRes = await app.inject({
+      method: 'POST',
+      url: '/api/admin/backup',
+      headers,
+      payload: {},
+    });
+    assert.equal(backupRes.statusCode, 403);
+
+    // Partial PUT /api/settings preserves nested profile fields & survives null bentoWidgets
+    const putProfile = await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers,
+      payload: {
+        profile: { bio: 'Audit Bio', avatarUrl: 'https://example.com/av.png' },
+      },
+    });
+    assert.equal(putProfile.statusCode, 200);
+
+    const putBadWidgets = await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers,
+      payload: {
+        profile: { bio: 'Updated Bio' },
+        bentoWidgets: [null, { invalid: true }],
+      },
+    });
+    assert.equal(putBadWidgets.statusCode, 200);
+    const bodySettings = (
+      putBadWidgets.json() as {
+        settings: {
+          profile: { bio: string; avatarUrl: string };
+          bentoWidgets: Array<{ id: string }>;
+        };
+      }
+    ).settings;
+    assert.equal(bodySettings.profile.bio, 'Updated Bio');
+    assert.equal(bodySettings.profile.avatarUrl, 'https://example.com/av.png');
+    assert.ok(bodySettings.bentoWidgets.every((w) => w && typeof w.id === 'string'));
+
+    // Private share isPublic:false must not leak publicly
+    const deck = db.upsertDeck(user.id, {
+      id: 'd-priv',
+      name: 'Privado',
+      description: '',
+      icon: '',
+      accentColor: '',
+      favorite: false,
+      newLimitPerDay: 20,
+      reviewLimitPerDay: 200,
+      updatedAt: Date.now(),
+      usn: 0,
+    });
+    const createdShare = await app.inject({
+      method: 'POST',
+      url: '/api/shares',
+      headers,
+      payload: { deckId: deck.id, title: 'Privado', isPublic: false },
+    });
+    assert.equal(createdShare.statusCode, 200);
+    const shareObj = (createdShare.json() as { share: { code: string; isPublic: boolean } }).share;
+    assert.equal(shareObj.isPublic, false);
+
+    const pubGet = await app.inject({
+      method: 'GET',
+      url: `/api/shares/${shareObj.code}`,
+    });
+    assert.equal(pubGet.statusCode, 404);
+  } finally {
+    await app.close();
+    db.db.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

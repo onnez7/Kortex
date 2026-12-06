@@ -228,6 +228,7 @@ export const MobileReviewer: React.FC<MobileReviewerProps> = ({
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const audioRevokeRef = useRef<(() => void) | null>(null);
+  const audioRequestSeqRef = useRef(0);
   const cardBodyContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Timing & gesture state
@@ -340,7 +341,7 @@ export const MobileReviewer: React.FC<MobileReviewerProps> = ({
 
   useEffect(() => {
     return hydrateContainerOfflineMedia(cardBodyContainerRef.current);
-  }, [rendered.frontHtml, rendered.cleanBackOnlyHtml, revealed]);
+  }, [rendered.frontHtml, rendered.cleanBackOnlyHtml]);
 
   const audioFiles = useMemo(() => {
     const fallback = extractAudioFilesFromNote(currentNote);
@@ -364,12 +365,23 @@ export const MobileReviewer: React.FC<MobileReviewerProps> = ({
             : audioFiles.back;
 
       if (candidates.length > 0) {
+        const reqSeq = ++audioRequestSeqRef.current;
+        let pendingRevoke: (() => void) | null = null;
         try {
           const resolved = await resolveOfflineAwareMediaUrl(candidates[0]);
+          if (reqSeq !== audioRequestSeqRef.current) {
+            resolved.revoke?.();
+            return;
+          }
+          if (audioRevokeRef.current) {
+            audioRevokeRef.current();
+            audioRevokeRef.current = null;
+          }
+          pendingRevoke = resolved.revoke || null;
           const audio = new Audio(resolved.url);
           audio.playbackRate = audioSpeed;
           audioElRef.current = audio;
-          audioRevokeRef.current = resolved.revoke || null;
+          audioRevokeRef.current = pendingRevoke;
           setIsPlayingAudio(true);
           audio.onended = () => {
             setIsPlayingAudio(false);
@@ -378,10 +390,16 @@ export const MobileReviewer: React.FC<MobileReviewerProps> = ({
             setIsPlayingAudio(false);
           };
           await audio.play();
-          return;
         } catch {
           setIsPlayingAudio(false);
+          if (audioRevokeRef.current === pendingRevoke && pendingRevoke) {
+            pendingRevoke();
+            audioRevokeRef.current = null;
+          } else {
+            pendingRevoke?.();
+          }
         }
+        return;
       }
 
       // Fallback to Web Speech API TTS so every flashcard has working pronunciation audio!
