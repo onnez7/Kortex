@@ -5,7 +5,7 @@ import { ErrorBoundary } from './components/ErrorBoundary.js';
 import { isNativeAppShell } from './lib/apiClient.js';
 import './index.css';
 
-// Register PWA Service Worker ONLY on web browsers (never inside Capacitor/Tauri native shells)
+// Register PWA Service Worker ONLY on web browsers (never inside Capacitor/Electron native shells)
 if ('serviceWorker' in navigator && import.meta.env.PROD && !isNativeAppShell()) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch(() => undefined);

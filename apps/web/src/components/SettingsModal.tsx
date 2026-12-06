@@ -160,7 +160,7 @@ const NAV_GROUPS: Array<{
       { id: 'profile', title: 'Perfil', keywords: 'foto perfil avatar bio nivel barra anel minimalista', icon: <User className="w-4 h-4" /> },
       { id: 'sync', title: 'Sincronizar', keywords: 'sincronizar homelab cloudflare servidor backup', icon: <RefreshCw className="w-4 h-4" /> },
       { id: 'mobile', title: 'Celular', keywords: 'celular mobile android ios gestos swipe botoes vibracao haptics audio offline cache lembrete notificacao uma mao apk', icon: <Smartphone className="w-4 h-4" /> },
-      { id: 'desktop', title: 'Computador', keywords: 'computador desktop windows mac linux bandeja tray atalho zoom tauri instalador download', icon: <Monitor className="w-4 h-4" /> },
+      { id: 'desktop', title: 'Computador', keywords: 'computador desktop windows mac linux bandeja tray atalho zoom electron instalador download', icon: <Monitor className="w-4 h-4" /> },
       { id: 'modes', title: 'Modos', keywords: 'focus flow zen tela cheia imersao', icon: <Layers className="w-4 h-4" /> },
       { id: 'languages', title: 'Idiomas', keywords: 'portugues english espanol japones idioma', icon: <Flag className="w-4 h-4" /> },
       { id: 'themes', title: 'Temas', keywords: 'onigiri kome shima catppuccin dracula tokyo drift claro escuro importar exportar', icon: <Palette className="w-4 h-4" /> },

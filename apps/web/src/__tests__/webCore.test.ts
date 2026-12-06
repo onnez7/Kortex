@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createDefaultUserSettings } from '@kortex/shared';
+import { buildShareDeckUrl, isNativeAppShell } from '../lib/apiClient.js';
 import { extractShareCodeFromUrlString, getAppPlatform } from '../lib/nativeBridge.js';
 import {
   clearLocalSessionData,
@@ -59,18 +60,21 @@ describe('Kortex Web Core (XSS Sanitization, Native Bridge & Offline IndexedDB)'
     expect(getAppPlatform()).toBe('web');
 
     const w = window as unknown as {
-      __TAURI__?: unknown;
+      kortexDesktop?: { isElectron: true };
       Capacitor?: { getPlatform?: () => string; isNativePlatform?: () => boolean };
     };
     try {
-      w.__TAURI__ = {};
+      w.kortexDesktop = { isElectron: true };
       expect(getAppPlatform()).toBe('desktop');
-      delete w.__TAURI__;
+      expect(isNativeAppShell()).toBe(true);
+      expect(buildShareDeckUrl('sh_test')).toBe('https://anki.orizn.digital/share/sh_test');
+      delete w.kortexDesktop;
 
       w.Capacitor = { getPlatform: () => 'android', isNativePlatform: () => true };
       expect(getAppPlatform()).toBe('android');
+      expect(isNativeAppShell()).toBe(true);
     } finally {
-      delete w.__TAURI__;
+      delete w.kortexDesktop;
       delete w.Capacitor;
     }
 

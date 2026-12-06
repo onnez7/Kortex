@@ -101,6 +101,7 @@ export async function createServer(
     'https://academy.orizn.digital',
     'https://localhost',
     'capacitor://localhost',
+    'kortex-app://app',
     'tauri://localhost',
     'http://tauri.localhost',
     'https://tauri.localhost',

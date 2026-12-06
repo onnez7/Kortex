@@ -82,7 +82,7 @@ export const DesktopSettingsPage: React.FC<DesktopSettingsPageProps> = ({
                 App para Computador (Windows, macOS &amp; Linux)
               </div>
               <div className="text-[11.5px]" style={{ color: 'var(--osw-fg-muted)' }}>
-                Motor nativo Tauri v2 leve (~15 MB) com bandeja do sistema, offline total e suporte a arquivos .apkg.
+                Aplicativo desktop Electron (Windows, macOS &amp; Linux) com bandeja do sistema, atalho global, offline total e suporte a arquivos .apkg.
               </div>
             </div>
           </div>

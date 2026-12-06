@@ -134,14 +134,14 @@ import {
   resolveMediaUrl,
 } from './lib/apiClient.js';
 import {
+  confirmDesktopExit,
   consumeDesktopPendingOpenFiles,
   extractShareCodeFromUrlString,
   getAppPlatform,
   getNetworkStatus,
   hideNativeSplash,
-  invokeTauriCommand,
   isTouchMobileViewport,
-  listenTauriEvent,
+  listenDesktopEvent,
   registerNativeLifecycle,
   syncDesktopSettingsToNative,
   syncNativeStatusBar,
@@ -389,8 +389,24 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [settings.desktopSettings?.globalQuickAddShortcut]);
 
-  // Desktop (Tauri v2) native settings sync, auto-sync on launch/close & .apkg open args
+  // Desktop (Electron) native settings sync, auto-sync on launch/close, tray & .apkg open args
   const desktopAutoSyncRanRef = useRef(false);
+  const handleSyncRef = useRef(handleSync);
+  handleSyncRef.current = handleSync;
+
+  const openPendingDesktopApkgFiles = useCallback(async () => {
+    const files = await consumeDesktopPendingOpenFiles();
+    if (files.length === 0) return;
+    const first = files[0];
+    const copy = new Uint8Array(first.bytes.byteLength);
+    copy.set(first.bytes);
+    const fileObj = new File([copy.buffer], first.name, {
+      type: 'application/octet-stream',
+    });
+    setPendingDesktopApkgFile(fileObj);
+    setApkgOpen(true);
+  }, []);
+
   useEffect(() => {
     void syncDesktopSettingsToNative(settings.desktopSettings);
   }, [settings.desktopSettings]);
@@ -402,26 +418,13 @@ export const App: React.FC = () => {
       if (settings.desktopSettings?.autoSyncOnLaunch && getAuthToken()) {
         void handleSync(false);
       }
-      void consumeDesktopPendingOpenFiles().then((files) => {
-        if (files.length > 0) {
-          const first = files[0];
-          const copy = new Uint8Array(first.bytes.byteLength);
-          copy.set(first.bytes);
-          const fileObj = new File([copy.buffer], first.name, {
-            type: 'application/octet-stream',
-          });
-          setPendingDesktopApkgFile(fileObj);
-          setApkgOpen(true);
-        }
-      });
+      void openPendingDesktopApkgFiles();
     }
-  }, [loading, settings.desktopSettings?.autoSyncOnLaunch, handleSync]);
+  }, [loading, settings.desktopSettings?.autoSyncOnLaunch, handleSync, openPendingDesktopApkgFiles]);
 
   useEffect(() => {
     if (getAppPlatform() !== 'desktop') return;
-    let disposed = false;
-    let unlisten: (() => void) | null = null;
-    void listenTauriEvent('kortex://before-close', () => {
+    const unlistenBeforeClose = listenDesktopEvent('before-close', () => {
       void (async () => {
         try {
           if (getAuthToken() && (await getDirtyCount()) > 0) {
@@ -433,18 +436,27 @@ export const App: React.FC = () => {
         } catch {
           // Always allow exit even if sync fails
         } finally {
-          await invokeTauriCommand('confirm_app_exit');
+          await confirmDesktopExit();
         }
       })();
-    }).then((fn) => {
-      if (disposed) fn();
-      else unlisten = fn;
+    });
+    const unlistenQuickAdd = listenDesktopEvent('quick-add', () => {
+      setEditingNote(null);
+      setEditorOpen(true);
+    });
+    const unlistenSyncNow = listenDesktopEvent('sync-now', () => {
+      void handleSyncRef.current(false);
+    });
+    const unlistenOpenFiles = listenDesktopEvent('open-files', () => {
+      void openPendingDesktopApkgFiles();
     });
     return () => {
-      disposed = true;
-      unlisten?.();
+      unlistenBeforeClose();
+      unlistenQuickAdd();
+      unlistenSyncNow();
+      unlistenOpenFiles();
     };
-  }, []);
+  }, [openPendingDesktopApkgFiles]);
 
   const isDark = useMemo(() => {
     if (settings.themeMode === 'dark') return true;

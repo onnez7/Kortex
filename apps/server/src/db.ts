@@ -240,7 +240,7 @@ export class OmusubiDatabase {
         notetypeId: 'nt-cloze',
         fields: [
           'No Omusubi, seus pacotes {{c1::.apkg::formato do Anki}} (incluindo o formato moderno {{c2::anki21b com Zstandard}}) são sincronizados direto no seu {{c1::Homelab Docker}}.',
-          'Funciona no PC (Tauri) e no Celular (PWA / Capacitor) com suporte Offline-First!',
+          'Funciona no PC (Electron) e no Celular (PWA / Capacitor) com suporte Offline-First!',
         ],
         tags: ['omusubi', 'cloze'],
       });

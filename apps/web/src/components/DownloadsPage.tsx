@@ -182,7 +182,7 @@ export const DownloadsPage: React.FC<DownloadsPageProps> = ({ onBackToApp }) => 
               </div>
               <div>
                 <h2 className="text-lg font-bold">Computador (Windows, macOS & Linux)</h2>
-                <p className="text-xs opacity-70">App nativo Tauri v2 leve, rápido e com bandeja do sistema</p>
+                <p className="text-xs opacity-70">App desktop Electron com bandeja do sistema, atalho global e modo 100% offline</p>
               </div>
             </div>
 

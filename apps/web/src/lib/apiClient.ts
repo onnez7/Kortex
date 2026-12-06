@@ -22,20 +22,18 @@ export const DEFAULT_TUNNEL_URL = 'https://anki.orizn.digital';
 export const ORIZN_ACADEMY_URL = 'https://academy.orizn.digital';
 
 /**
- * Returns true when running inside a native desktop (Tauri) or mobile (Capacitor) shell.
+ * Returns true when running inside a native desktop (Electron) or mobile (Capacitor) shell.
  * Native apps work 100% offline without requiring an account unless the user chooses to sync.
  */
 export function isNativeAppShell(): boolean {
   if (typeof window === 'undefined') return false;
   const w = window as unknown as {
-    __TAURI_INTERNALS__?: unknown;
-    __TAURI__?: unknown;
+    kortexDesktop?: { isElectron?: boolean };
     Capacitor?: { isNativePlatform?: () => boolean };
   };
-  if (w.__TAURI_INTERNALS__ || w.__TAURI__) return true;
+  if (w.kortexDesktop?.isElectron) return true;
   if (w.Capacitor?.isNativePlatform?.()) return true;
-  const host = window.location.hostname;
-  return window.location.protocol === 'tauri:' || host === 'tauri.localhost';
+  return window.location.protocol === 'kortex-app:' || window.location.protocol === 'capacitor:';
 }
 
 /**
@@ -64,9 +62,8 @@ export function getServerBaseUrl(): string {
     }
     if (
       isNativeAppShell() ||
-      window.location.protocol === 'tauri:' ||
+      window.location.protocol === 'kortex-app:' ||
       window.location.protocol === 'capacitor:' ||
-      host === 'tauri.localhost' ||
       (window.location.protocol === 'https:' && host === 'localhost')
     ) {
       return DEFAULT_TUNNEL_URL;
@@ -564,13 +561,11 @@ export async function deleteBugReportApi(id: string): Promise<{ ok: boolean }> {
 // ---------- Deck Sharing ----------
 
 export function buildShareDeckUrl(code: string): string {
-  const base =
+  const isHttpOrigin =
     typeof window !== 'undefined' &&
-    window.location.origin &&
-    !window.location.protocol.startsWith('tauri') &&
-    window.location.hostname !== 'tauri.localhost'
-      ? window.location.origin
-      : getServerBaseUrl() || DEFAULT_TUNNEL_URL;
+    (window.location.protocol === 'http:' || window.location.protocol === 'https:') &&
+    !isNativeAppShell();
+  const base = isHttpOrigin ? window.location.origin : getServerBaseUrl() || DEFAULT_TUNNEL_URL;
   return `${base.replace(/\/$/, '')}/share/${encodeURIComponent(code)}`;
 }
 

@@ -1,0 +1,65 @@
+appId: digital.orizn.kortex.desktop
+productName: Kortex
+copyright: Copyright © Kortex (GPL-3.0)
+directories:
+  output: release
+npmRebuild: false
+nodeGypRebuild: false
+asar: true
+files:
+  - dist/**/*
+  - package.json
+  - "!**/node_modules/**/*"
+extraResources:
+  - from: ../web/dist
+    to: web
+  - from: assets
+    to: assets
+protocols:
+  - name: Kortex Link
+    schemes:
+      - kortex
+fileAssociations:
+  - ext: apkg
+    name: Anki Deck Package
+    role: Viewer
+  - ext: colpkg
+    name: Anki Collection Package
+    role: Viewer
+win:
+  icon: assets/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  artifactName: Kortex-Setup-${version}-${arch}.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Kortex
+mac:
+  icon: assets/icon.png
+  category: public.app-category.education
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+  artifactName: Kortex-${version}-${arch}.${ext}
+linux:
+  icon: assets/icon.png
+  category: Education
+  maintainer: Kortex
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
+  artifactName: Kortex-${version}-${arch}.${ext}

@@ -4,7 +4,7 @@
 
 # Kortex — Repetição Espaçada & FSRS (Self-Hosted)
 
-Plataforma pessoal multiplataforma de repetição espaçada construída em TypeScript (Web PWA + Desktop Tauri v2 + Android Capacitor + API Node 24/SQLite), equipada com o motor **FSRS (`ts-fsrs`)**, agendador compatível com Anki v3, importação/exportação `.apkg` (incluindo `anki21b` com Zstandard + Protobuf) e sincronização **Offline-First** em servidor próprio.
+Plataforma pessoal multiplataforma de repetição espaçada construída em TypeScript (Web PWA + Desktop Electron + Android Capacitor + API Node 24/SQLite), equipada com o motor **FSRS (`ts-fsrs`)**, agendador compatível com Anki v3, importação/exportação `.apkg` (incluindo `anki21b` com Zstandard + Protobuf) e sincronização **Offline-First** em servidor próprio.
 
 ---
 
@@ -35,7 +35,7 @@ Plataforma pessoal multiplataforma de repetição espaçada construída em TypeS
 ├── packages/shared   # @kortex/shared — FSRS, agendador v3, templates, busca, stats, i18n, temas
 ├── apps/server       # @kortex/server — Fastify + node:sqlite (Node 24), sync delta, APKG, social
 ├── apps/web          # @kortex/web    — React 19 + Vite 6 + Tailwind v4 + PWA (Workbox)
-├── apps/desktop      # @kortex/desktop — Wrapper nativo Tauri v2 (Windows / macOS / Linux)
+├── apps/desktop      # @kortex/desktop — App Desktop Electron (Windows / macOS / Linux)
 ├── apps/mobile       # @kortex/mobile  — Wrapper nativo Capacitor (Android / iOS)
 └── docker/           # Dockerfile multi-stage non-root, docker-compose, backup.sh, restore.sh
 ```
@@ -110,8 +110,7 @@ npx cap sync android
 npx cap open android
 ```
 
-### Desktop (Tauri v2 — Windows, macOS & Linux)
-*(Requer [Rust / rustup](https://rustup.rs/))*
+### Desktop (Electron — Windows, macOS & Linux)
 ```bash
 pnpm desktop:build
 ```

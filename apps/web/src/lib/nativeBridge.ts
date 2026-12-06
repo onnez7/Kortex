@@ -45,21 +45,27 @@ interface CapacitorPluginRegistry {
   };
 }
 
+export interface KortexDesktopBridge {
+  isElectron: true;
+  platform: string;
+  setMinimizeToTray: (enabled: boolean) => Promise<void>;
+  setAutoSyncOnClose: (enabled: boolean) => Promise<void>;
+  confirmAppExit: () => Promise<void>;
+  setWindowZoom: (zoomPct: number) => Promise<void>;
+  setLaunchAtStartup: (enabled: boolean) => Promise<void>;
+  setGlobalQuickAddShortcut: (shortcut: string) => Promise<boolean>;
+  takePendingOpenFiles: () => Promise<string[]>;
+  readPendingApkgFile: (filePath: string) => Promise<Uint8Array | ArrayBufferView | null>;
+  takePendingDeepLinks: () => Promise<string[]>;
+  onBeforeClose: (cb: () => void) => () => void;
+  onQuickAdd: (cb: () => void) => () => void;
+  onSyncNow: (cb: () => void) => () => void;
+  onOpenApkgFiles: (cb: () => void) => () => void;
+  onDeepLink: (cb: (url: string) => void) => () => void;
+}
+
 interface GlobalNativeWindow {
-  __TAURI_INTERNALS__?: {
-    invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
-  };
-  __TAURI__?: {
-    core?: {
-      invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
-    };
-    event?: {
-      listen?: (
-        event: string,
-        handler: (event: { payload: unknown }) => void
-      ) => Promise<() => void>;
-    };
-  };
+  kortexDesktop?: KortexDesktopBridge;
   Capacitor?: {
     isNativePlatform?: () => boolean;
     getPlatform?: () => string;
@@ -77,7 +83,10 @@ function getPlugins(): CapacitorPluginRegistry {
 
 export function getAppPlatform(): AppRuntimePlatform {
   const w = getWin();
-  if (w.__TAURI_INTERNALS__ || w.__TAURI__ || window?.location?.protocol === 'tauri:') {
+  if (
+    w.kortexDesktop?.isElectron ||
+    (typeof window !== 'undefined' && window.location?.protocol === 'kortex-app:')
+  ) {
     return 'desktop';
   }
   const capPlat = w.Capacitor?.getPlatform?.();
@@ -428,6 +437,23 @@ export function registerNativeLifecycle(handlers: {
     });
   }
 
+  const desktopBridge = getWin().kortexDesktop;
+  if (desktopBridge?.onDeepLink) {
+    removers.push(
+      desktopBridge.onDeepLink((url) => {
+        if (!disposed && handlers.onDeepLink) {
+          handlers.onDeepLink(url);
+        }
+      })
+    );
+    void desktopBridge.takePendingDeepLinks().then((urls) => {
+      if (disposed || !handlers.onDeepLink || !Array.isArray(urls)) return;
+      for (const url of urls) {
+        if (typeof url === 'string' && url) handlers.onDeepLink(url);
+      }
+    });
+  }
+
   const onVisibility = () => {
     if (disposed) return;
     if (document.visibilityState === 'visible') handlers.onResume?.();
@@ -450,44 +476,30 @@ export function registerNativeLifecycle(handlers: {
   };
 }
 
-export async function invokeTauriCommand<T = unknown>(
-  cmd: string,
-  args?: Record<string, unknown>
-): Promise<T | null> {
-  if (getAppPlatform() !== 'desktop') return null;
-  const w = getWin();
-  const invoker = w.__TAURI__?.core?.invoke || w.__TAURI_INTERNALS__?.invoke;
-  if (!invoker) return null;
+export type DesktopEventName = 'before-close' | 'quick-add' | 'sync-now' | 'open-files';
+
+export async function confirmDesktopExit(): Promise<void> {
+  const bridge = getWin().kortexDesktop;
+  if (!bridge) return;
   try {
-    return await invoker<T>(cmd, args);
+    await bridge.confirmAppExit();
   } catch {
-    return null;
+    // Ignore shutdown errors
   }
 }
 
-export async function listenTauriEvent(
-  eventName: string,
-  cb: () => void
-): Promise<() => void> {
+export function listenDesktopEvent(eventName: DesktopEventName, cb: () => void): () => void {
   if (getAppPlatform() !== 'desktop') return () => undefined;
-  const w = getWin();
-  const listenFn = w.__TAURI__?.event?.listen;
-  if (!listenFn) return () => undefined;
-  try {
-    const unlisten = await listenFn(eventName, () => cb());
-    return () => {
-      try {
-        unlisten();
-      } catch {
-        // ignore
-      }
-    };
-  } catch {
-    return () => undefined;
-  }
+  const bridge = getWin().kortexDesktop;
+  if (!bridge) return () => undefined;
+  if (eventName === 'before-close') return bridge.onBeforeClose(cb);
+  if (eventName === 'quick-add') return bridge.onQuickAdd(cb);
+  if (eventName === 'sync-now') return bridge.onSyncNow(cb);
+  return bridge.onOpenApkgFiles(cb);
 }
 
 let lastSyncedLaunchAtStartup: boolean | undefined;
+let lastSyncedQuickAddShortcut: string | undefined;
 
 export async function syncDesktopSettingsToNative(
   desktop?: DesktopAppSettings
@@ -498,34 +510,56 @@ export async function syncDesktopSettingsToNative(
     return;
   }
 
-  await invokeTauriCommand('set_minimize_to_tray', { enabled: Boolean(desktop.minimizeToTray) });
-  await invokeTauriCommand('set_auto_sync_on_close', { enabled: Boolean(desktop.autoSyncOnClose) });
+  const bridge = getWin().kortexDesktop;
+  if (!bridge) return;
 
-  const zoomApplied = await invokeTauriCommand('set_window_zoom', { zoomPct: clampedZoom });
-  if (zoomApplied === null && typeof document !== 'undefined') {
+  await bridge.setMinimizeToTray(Boolean(desktop.minimizeToTray)).catch(() => undefined);
+  await bridge.setAutoSyncOnClose(Boolean(desktop.autoSyncOnClose)).catch(() => undefined);
+
+  let zoomApplied = false;
+  try {
+    await bridge.setWindowZoom(clampedZoom);
+    zoomApplied = true;
+  } catch {
+    zoomApplied = false;
+  }
+  if (!zoomApplied && typeof document !== 'undefined') {
     document.documentElement.style.zoom = clampedZoom === 100 ? '' : `${clampedZoom}%`;
   }
 
   const launchFlag = Boolean(desktop.launchAtStartup);
   if (lastSyncedLaunchAtStartup !== launchFlag) {
     lastSyncedLaunchAtStartup = launchFlag;
-    await invokeTauriCommand('set_launch_at_startup', { enabled: launchFlag });
+    await bridge.setLaunchAtStartup(launchFlag).catch(() => undefined);
+  }
+
+  const shortcut = (desktop.globalQuickAddShortcut || '').trim();
+  if (lastSyncedQuickAddShortcut !== shortcut) {
+    if (!shortcut || (shortcut.includes('+') && !shortcut.endsWith('+'))) {
+      lastSyncedQuickAddShortcut = shortcut;
+      await bridge.setGlobalQuickAddShortcut(shortcut).catch(() => false);
+    }
   }
 }
 
 export async function consumeDesktopPendingOpenFiles(): Promise<
   Array<{ name: string; bytes: Uint8Array }>
 > {
-  const paths = await invokeTauriCommand<string[]>('take_pending_open_files');
+  const bridge = getWin().kortexDesktop;
+  if (!bridge) return [];
+  const paths = await bridge.takePendingOpenFiles().catch(() => []);
   if (!Array.isArray(paths) || paths.length === 0) return [];
   const files: Array<{ name: string; bytes: Uint8Array }> = [];
   for (const filePath of paths) {
-    const rawBytes = await invokeTauriCommand<number[]>('read_pending_apkg_file', {
-      path: filePath,
-    });
-    if (Array.isArray(rawBytes) && rawBytes.length > 0) {
+    const raw = await bridge.readPendingApkgFile(filePath).catch(() => null);
+    if (!raw) continue;
+    const bytes =
+      raw instanceof Uint8Array
+        ? raw
+        : new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+    if (bytes.byteLength > 0) {
       const name = filePath.split(/[\\/]/).pop() || 'package.apkg';
-      files.push({ name, bytes: new Uint8Array(rawBytes) });
+      files.push({ name, bytes });
     }
   }
   return files;
