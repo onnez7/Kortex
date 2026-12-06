@@ -8,6 +8,14 @@ const config: CapacitorConfig = {
     androidScheme: 'https',
     allowNavigation: ['anki.orizn.digital', 'kortex.orizn.digital', 'academy.orizn.digital'],
   },
+  android: {
+    backgroundColor: '#16222a',
+    allowMixedContent: false,
+  },
+  ios: {
+    backgroundColor: '#16222a',
+    contentInset: 'automatic',
+  },
   plugins: {
     SplashScreen: {
       launchShowDuration: 1500,
@@ -19,6 +27,7 @@ const config: CapacitorConfig = {
     StatusBar: {
       style: 'DARK',
       backgroundColor: '#16222a',
+      overlaysWebView: false,
     },
     LocalNotifications: {
       iconColor: '#5eead4',

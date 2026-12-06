@@ -48,6 +48,7 @@ jobs:
         run: |
           if [ ! -d "android" ]; then npx cap add android; fi
           npx cap sync android
+          node scripts/configure-android.mjs
           cd android
           if ! grep -q "VERSION_17" build.gradle; then
             printf '\nsubprojects { afterEvaluate { p -> if (p.hasProperty("android")) { p.android { compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 } } } } }\n' >> build.gradle

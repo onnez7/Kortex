@@ -1915,7 +1915,9 @@ export function createDefaultMobileSettings(): MobileAppSettings {
     tapCardAction: 'flip',
     doubleTapAction: 'play_audio',
     tapZonesEnabled: false,
+    /** Ergonomics & screen */
     oneHandedMode: 'off',
+    preferDesktopLayout: false,
     cardFontScalePct: 105,
     keepScreenAwake: true,
     immersiveStudyMode: false,

@@ -1,8 +1,9 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createDefaultUserSettings } from '@kortex/shared';
+import { createDefaultMobileSettings, createDefaultUserSettings } from '@kortex/shared';
 import { buildShareDeckUrl, isNativeAppShell } from '../lib/apiClient.js';
 import { extractShareCodeFromUrlString, getAppPlatform } from '../lib/nativeBridge.js';
+import { extractDeckMediaFilenames } from '../lib/offlineMediaCache.js';
 import {
   clearLocalSessionData,
   deleteLocalDeck,
@@ -129,5 +130,72 @@ describe('Kortex Web Core (XSS Sanitization, Native Bridge & Offline IndexedDB)'
     const storedCard = await localDb.cards.get(targetCard!.id);
     expect(storedDeck?.deleted).toBe(true);
     expect(storedCard?.deleted).toBe(true);
+  });
+
+  it('extractDeckMediaFilenames collects subdeck media only and defaults to dedicated mobile layout', () => {
+    expect(createDefaultMobileSettings().preferDesktopLayout).toBe(false);
+
+    const baseDeckFields = {
+      description: '',
+      icon: '',
+      accentColor: '',
+      favorite: false,
+      newLimitPerDay: 20,
+      reviewLimitPerDay: 200,
+      updatedAt: 1,
+      usn: 0,
+    };
+    const parentDeck = { ...baseDeckFields, id: 'd-parent', name: 'Idiomas' };
+    const childDeck = { ...baseDeckFields, id: 'd-child', name: 'Idiomas::Japonês' };
+    const otherDeck = { ...baseDeckFields, id: 'd-other', name: 'Biologia' };
+
+    const baseCardFields = {
+      ord: 0,
+      due: 0,
+      reps: 0,
+      lapses: 0,
+      state: 0 as const,
+      stability: 0,
+      difficulty: 0,
+      elapsedDays: 0,
+      scheduledDays: 0,
+      lastReview: null,
+      flags: 0 as const,
+      suspended: false,
+      buried: false,
+      updatedAt: 1,
+      usn: 0,
+    };
+
+    const files = extractDeckMediaFilenames(
+      parentDeck,
+      [parentDeck, childDeck, otherDeck],
+      [
+        { ...baseCardFields, id: 'c1', noteId: 'n1', deckId: 'd-child' },
+        { ...baseCardFields, id: 'c2', noteId: 'n2', deckId: 'd-other' },
+      ],
+      [
+        {
+          id: 'n1',
+          guid: 'g1',
+          notetypeId: 'nt-basic',
+          fields: ['[sound:nihongo.mp3] <img src="/api/media/kanji.png">', 'Verso'],
+          tags: [],
+          updatedAt: 1,
+          usn: 0,
+        },
+        {
+          id: 'n2',
+          guid: 'g2',
+          notetypeId: 'nt-basic',
+          fields: ['[sound:bio.mp3]', 'Verso'],
+          tags: [],
+          updatedAt: 1,
+          usn: 0,
+        },
+      ]
+    );
+
+    expect(files).toEqual(['nihongo.mp3', 'kanji.png']);
   });
 });

@@ -9,7 +9,7 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      // Registration is controlled in src/main.tsx so Capacitor/Tauri native shells NEVER register a stale SW
+      // Registration is controlled in src/main.tsx so Capacitor/Electron native shells NEVER register a stale SW
       injectRegister: false,
       manifest: false, // Uses existing public/manifest.webmanifest
       workbox: {

@@ -795,6 +795,7 @@ export interface MobileAppSettings {
   tapZonesEnabled: boolean;
   /** Ergonomics & screen */
   oneHandedMode: 'off' | 'right' | 'left';
+  preferDesktopLayout?: boolean;
   cardFontScalePct: number; // 80..160
   keepScreenAwake: boolean;
   immersiveStudyMode: boolean;

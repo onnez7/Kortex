@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useStat
 import {
   buildAnkiStudyQueue,
   createDefaultDeckConfig,
+  createDefaultMobileSettings,
   createDefaultUserSettings,
   filterCardsByAnkiQuery,
   getStudyDayDateString,
@@ -40,6 +41,9 @@ const ReviewerScreen = lazy(() =>
 );
 const MobileReviewer = lazy(() =>
   import('./components/MobileReviewer.js').then((m) => ({ default: m.MobileReviewer }))
+);
+const MobileAppShell = lazy(() =>
+  import('./mobile/MobileAppShell.js').then((m) => ({ default: m.MobileAppShell }))
 );
 const CardEditorModal = lazy(() =>
   import('./components/CardEditorModal.js').then((m) => ({ default: m.CardEditorModal }))
@@ -246,6 +250,7 @@ export const App: React.FC = () => {
   );
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => isTouchMobileViewport());
   const [forceClassicReviewer, setForceClassicReviewer] = useState(false);
+  const mobileBackHandlerRef = useRef<(() => boolean) | null>(null);
 
   // Sync state
   const [isSyncing, setIsSyncing] = useState(false);
@@ -571,6 +576,9 @@ export const App: React.FC = () => {
         void refreshFromLocal();
         return true;
       }
+      if (isMobileViewport && !settings.mobileSettings?.preferDesktopLayout && mobileBackHandlerRef.current?.()) {
+        return true;
+      }
       if (activeTab !== 'dashboard') {
         setActiveTab('dashboard');
         return true;
@@ -746,6 +754,7 @@ export const App: React.FC = () => {
     }
     return '';
   })();
+  const useDedicatedMobileShell = isMobileViewport && !settings.mobileSettings?.preferDesktopLayout;
   const sidebarRight = settings.sidebarStyle?.position === 'right';
   const openBrowserWithQuery = useCallback((q: string) => {
     setBrowserInitialQuery(q);
@@ -956,6 +965,137 @@ export const App: React.FC = () => {
             )}
           </Suspense>
         </div>
+      ) : useDedicatedMobileShell ? (
+        <Suspense
+          fallback={
+            <div className="flex-1 flex items-center justify-center p-8 text-xs opacity-65">
+              Carregando modo mobile...
+            </div>
+          }
+        >
+          <MobileAppShell
+            decks={decks}
+            cards={cards}
+            notes={notes}
+            notetypes={notetypes}
+            revlogs={revlogs}
+            deckConfigs={deckConfigs}
+            hashiNotes={hashiNotes}
+            settings={settings}
+            stats={stats}
+            isDark={isDark}
+            isSyncing={isSyncing}
+            isAuthenticated={isAuthenticated}
+            username={username}
+            dirtyCount={dirtyCount}
+            onStartStudy={(deckId) => {
+              setVirtualStudyCardIds(null);
+              setStudyDeckId(deckId ?? null);
+            }}
+            onLaunchVirtualStudy={(name, config) => launchVirtualStudySession(name, config)}
+            onUpdateSettings={async (next) => {
+              const saved = await saveLocalSettings(next);
+              setSettings(saved);
+            }}
+            onTriggerSync={() => void handleSync(false)}
+            onOpenAuth={() => setAuthOpen(true)}
+            onLogout={() => void handleLogout()}
+            onOpenFullSettings={() => setSettingsOpen(true)}
+            onOpenDownloads={() => setIsDownloadsPage(true)}
+            onOpenCreateDeck={() => {
+              setDeckDialogParent('');
+              setNewDeckName('');
+              setNewDeckIcon('');
+            }}
+            onOpenCreateSubdeck={(parentName) => {
+              setDeckDialogParent(parentName);
+              setNewDeckName('');
+              setNewDeckIcon('');
+            }}
+            onRenameDeck={(deck) => {
+              setRenameDeckTarget(deck);
+              setRenameDeckInput(deck.name);
+              setRenameDeckError(null);
+            }}
+            onReparentDeck={async (draggedId, newParentName) => {
+              const d = decks.find((x) => x.id === draggedId);
+              if (!d) return;
+              const short = d.name.split('::').pop() || d.name;
+              const nextFull = newParentName ? `${newParentName}::${short}` : short;
+              if (nextFull === d.name || nextFull.startsWith(`${d.name}::`)) return;
+              await renameDeckCascadeLocal(d.id, nextFull);
+              await refreshFromLocal();
+              if (getAuthToken()) void handleSync(false);
+            }}
+            onToggleFavoriteDeck={async (deck) => {
+              await upsertLocalDeck({ ...deck, favorite: !deck.favorite });
+              await refreshFromLocal();
+            }}
+            onOpenDeckOptions={(deck) => setDeckOptionsTarget(deck)}
+            onOpenIconPicker={(deck) => setIconPickerDeck(deck)}
+            onOpenShareDeck={(deck) => setShareDeckTarget(deck)}
+            onOpenCustomStudy={(deck) => setCustomStudyTarget(deck)}
+            onUnburyDeck={async (deckId) => {
+              await unburyDeckCardsLocal(deckId);
+              await refreshFromLocal();
+            }}
+            onDeleteDeck={(deck) => setPendingDeleteDeck(deck)}
+            onOpenApkgModal={() => setApkgOpen(true)}
+            onOpenFullEditor={(deckId, note) => {
+              setEditingNote(note ?? null);
+              setEditorInitialDeckId(deckId);
+              setEditorOpen(true);
+            }}
+            onSaveQuickNote={async (payload) => {
+              await saveLocalNote(payload);
+              await refreshFromLocal();
+              if (getAuthToken()) void handleSync(false);
+            }}
+            onDeleteNote={async (noteId) => {
+              await deleteLocalNote(noteId);
+              await refreshFromLocal();
+              if (getAuthToken()) void handleSync(false);
+            }}
+            onDeleteNotes={async (noteIds) => {
+              for (const nid of noteIds) {
+                await deleteLocalNote(nid);
+              }
+              await refreshFromLocal();
+              if (getAuthToken()) void handleSync(false);
+            }}
+            onOpenCardInfo={(card) => setCardInfoTarget(card)}
+            onToggleSuspendCard={async (card) => {
+              await updateLocalCardAction(card.id, { suspended: !card.suspended });
+              await refreshFromLocal();
+              if (getAuthToken()) void handleSync(false);
+            }}
+            onResetCard={async (card) => {
+              await updateLocalCardAction(card.id, { reset: true });
+              await refreshFromLocal();
+              if (getAuthToken()) void handleSync(false);
+            }}
+            onBatchAction={async (cardIds, op) => {
+              await batchBrowserCardsActionLocal(cardIds, op);
+              await refreshFromLocal();
+              if (getAuthToken()) void handleSync(false);
+            }}
+            onSaveHashiNote={async (item) => {
+              await upsertLocalHashiNote(item);
+              await refreshFromLocal();
+            }}
+            onDeleteHashiNote={async (item, permanent = false) => {
+              if (permanent) {
+                await upsertLocalHashiNote({ ...item, deleted: true });
+              } else {
+                await upsertLocalHashiNote({ ...item, trashedAt: Date.now() });
+              }
+              await refreshFromLocal();
+            }}
+            onRegisterBackHandler={(fn) => {
+              mobileBackHandlerRef.current = fn;
+            }}
+          />
+        </Suspense>
       ) : (
         <>
           <Sidebar
@@ -1045,6 +1185,34 @@ export const App: React.FC = () => {
           />
 
           <main className="flex-1 min-w-0 h-[100dvh] overflow-y-auto pb-20 md:pb-0">
+            {isMobileViewport && settings.mobileSettings?.preferDesktopLayout && (
+              <div
+                className="px-3 py-1.5 border-b flex items-center justify-between gap-2 text-xs"
+                style={{
+                  background: 'var(--sidebar-glass)',
+                  borderColor: 'var(--border-glass)',
+                }}
+              >
+                <span className="opacity-75 truncate">Visualização Desktop ativa</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const baseMobile = {
+                      ...createDefaultMobileSettings(),
+                      ...(settings.mobileSettings || {}),
+                    };
+                    void saveLocalSettings({
+                      ...settings,
+                      mobileSettings: { ...baseMobile, preferDesktopLayout: false },
+                    }).then(setSettings);
+                  }}
+                  className="px-2.5 py-1 rounded-full font-bold shrink-0 cursor-pointer"
+                  style={{ background: 'var(--accent-color)', color: 'var(--accent-fg)' }}
+                >
+                  Voltar ao App Mobile
+                </button>
+              </div>
+            )}
             <PomodoroMobileTopBar />
             <Suspense
               fallback={

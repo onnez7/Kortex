@@ -611,6 +611,14 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
             checked={mobile.immersiveStudyMode}
             onToggle={() => updateMobile({ immersiveStudyMode: !mobile.immersiveStudyMode })}
           />
+          <SwitchRow
+            title="Usar Layout Desktop Completo no Celular"
+            subtitle="Desative para usar o App Mobile Dedicado com barra inferior e cartão rápido."
+            checked={Boolean(mobile.preferDesktopLayout)}
+            onToggle={() =>
+              updateMobile({ preferDesktopLayout: !mobile.preferDesktopLayout })
+            }
+          />
         </div>
 
         <SwitchRow

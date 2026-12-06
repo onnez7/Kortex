@@ -1,4 +1,4 @@
-import type { Note } from '@kortex/shared';
+import type { Card, Deck, Note } from '@kortex/shared';
 import { getAuthToken, getServerBaseUrl, resolveMediaUrl } from './apiClient.js';
 import { getNetworkStatus } from './nativeBridge.js';
 
@@ -59,6 +59,33 @@ export function extractReferencedMediaFilenames(notes: Note[]): string[] {
     }
   }
   return Array.from(found);
+}
+
+/**
+ * Extracts referenced media filenames belonging to a deck and all of its nested `::` subdecks.
+ */
+export function extractDeckMediaFilenames(
+  deck: Deck,
+  allDecks: Deck[],
+  cards: Card[],
+  notes: Note[]
+): string[] {
+  const prefix = `${deck.name}::`;
+  const targetDeckIds = new Set<string>([deck.id]);
+  for (const d of allDecks) {
+    if (!d.deleted && (d.id === deck.id || d.name.startsWith(prefix))) {
+      targetDeckIds.add(d.id);
+    }
+  }
+  const targetNoteIds = new Set<string>();
+  for (const c of cards) {
+    if (!c.deleted && targetDeckIds.has(c.deckId)) {
+      targetNoteIds.add(c.noteId);
+    }
+  }
+  if (targetNoteIds.size === 0) return [];
+  const deckNotes = notes.filter((n) => !n.deleted && targetNoteIds.has(n.id));
+  return extractReferencedMediaFilenames(deckNotes);
 }
 
 function cacheKeyForFilename(filename: string): string {
