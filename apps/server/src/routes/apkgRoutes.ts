@@ -76,9 +76,27 @@ export async function registerApkgRoutes(
   const MAX_UPLOAD_SESSION_BYTES = 500 * 1024 * 1024; // 500 MB max per APKG upload session
   const MAX_CONCURRENT_WORKERS = 3;
   const MAX_SESSIONS_PER_USER = 2;
-  const uploadSessionBytes = new Map<string, number>();
+  const ASYNC_WORKER_TIMEOUT_MS = 15 * 60_000;
+  const uploadSessionChunkBytes = new Map<string, Map<number, number>>();
+  const inFlightChunkWrites = new Map<string, number>();
+  const pendingInitsByUser = new Map<string, number>();
   const completingSessions = new Set<string>();
   let activeWorkers = 0;
+
+  const getSessionTrackedBytes = (sessionKey: string): Map<number, number> => {
+    let m = uploadSessionChunkBytes.get(sessionKey);
+    if (!m) {
+      m = new Map<number, number>();
+      uploadSessionChunkBytes.set(sessionKey, m);
+    }
+    return m;
+  };
+
+  const sumChunkBytes = (chunkMap: Map<number, number>): number => {
+    let sum = 0;
+    for (const v of chunkMap.values()) sum += v;
+    return sum;
+  };
 
   const runWorkerBlocking = (params: {
     userId: string;
@@ -96,17 +114,24 @@ export async function registerApkgRoutes(
     }
     activeWorkers += 1;
     return new Promise((resolve, reject) => {
-      const workerUrl = new URL('../apkg/importWorker.js', import.meta.url);
-      const worker = new Worker(workerUrl, {
-        workerData: {
-          dataDir: db.paths.rootDir,
-          userId: params.userId,
-          apkgPath: params.apkgPath,
-          sessionDir: params.sessionDir,
-          preserveScheduling: params.preserveScheduling,
-          deckPrefix: params.deckPrefix,
-        },
-      });
+      let worker: Worker;
+      try {
+        const workerUrl = new URL('../apkg/importWorker.js', import.meta.url);
+        worker = new Worker(workerUrl, {
+          workerData: {
+            dataDir: db.paths.rootDir,
+            userId: params.userId,
+            apkgPath: params.apkgPath,
+            sessionDir: params.sessionDir,
+            preserveScheduling: params.preserveScheduling,
+            deckPrefix: params.deckPrefix,
+          },
+        });
+      } catch (err) {
+        activeWorkers = Math.max(0, activeWorkers - 1);
+        reject(err instanceof Error ? err : new Error('Falha ao iniciar worker de importação.'));
+        return;
+      }
       let settled = false;
       const cleanup = () => {
         clearTimeout(timeout);
@@ -165,7 +190,8 @@ export async function registerApkgRoutes(
         const st = await fsp.stat(dirPath).catch(() => null);
         if (st && st.mtimeMs < staleChunkCutoff) {
           await fsp.rm(dirPath, { recursive: true, force: true }).catch(() => {});
-          uploadSessionBytes.delete(name);
+          uploadSessionChunkBytes.delete(name);
+          inFlightChunkWrites.delete(name);
         }
       }
     }).catch(() => {});
@@ -182,6 +208,11 @@ export async function registerApkgRoutes(
   app.post('/api/apkg/import', async (req, reply) => {
     const user = requireAuth(req, reply);
     if (!user) return;
+    if (activeWorkers >= MAX_CONCURRENT_WORKERS) {
+      return reply.code(429).send({
+        error: 'Servidor ocupado processando outras importações .apkg. Tente novamente em instantes.',
+      });
+    }
     const part = await req.file();
     if (!part) {
       return reply.code(400).send({ error: 'Envie um arquivo .apkg ou .colpkg válido.' });
@@ -214,51 +245,101 @@ export async function registerApkgRoutes(
   app.post('/api/apkg/upload/init', async (req, reply) => {
     const user = requireAuth(req, reply);
     if (!user) return;
-    const entries = await fsp.readdir(db.paths.chunksDir).catch(() => []);
-    const activeForUser = entries.filter((name) => name.startsWith(`${user.sub}_up_`));
-    if (activeForUser.length >= MAX_SESSIONS_PER_USER) {
+    const prevPending = pendingInitsByUser.get(user.sub) || 0;
+    if (prevPending >= MAX_SESSIONS_PER_USER) {
       return reply.code(429).send({
         error: 'Limite de uploads simultâneos atingido. Conclua ou aguarde os envios em andamento.',
       });
     }
-    const uploadId = `up_${crypto.randomUUID().replace(/-/g, '')}`;
-    const sessionDir = path.join(db.paths.chunksDir, `${user.sub}_${uploadId}`);
-    await fsp.mkdir(sessionDir, { recursive: true });
-    return { uploadId, recommendedChunkBytes: 10 * 1024 * 1024 };
+    pendingInitsByUser.set(user.sub, prevPending + 1);
+    try {
+      const entries = await fsp.readdir(db.paths.chunksDir).catch(() => []);
+      const activeForUser = entries.filter((name) => name.startsWith(`${user.sub}_up_`));
+      if (activeForUser.length + prevPending >= MAX_SESSIONS_PER_USER) {
+        return reply.code(429).send({
+          error: 'Limite de uploads simultâneos atingido. Conclua ou aguarde os envios em andamento.',
+        });
+      }
+      const uploadId = `up_${crypto.randomUUID().replace(/-/g, '')}`;
+      const sessionDir = path.join(db.paths.chunksDir, `${user.sub}_${uploadId}`);
+      await fsp.mkdir(sessionDir, { recursive: true });
+      uploadSessionChunkBytes.set(`${user.sub}_${uploadId}`, new Map());
+      return { uploadId, recommendedChunkBytes: 10 * 1024 * 1024 };
+    } finally {
+      const rem = (pendingInitsByUser.get(user.sub) || 1) - 1;
+      if (rem <= 0) pendingInitsByUser.delete(user.sub);
+      else pendingInitsByUser.set(user.sub, rem);
+    }
   });
 
-  app.post('/api/apkg/upload/chunk', async (req, reply) => {
-    const user = requireAuth(req, reply);
-    if (!user) return;
-    const query = req.query as { uploadId?: string; index?: string };
-    const uploadId = String(query.uploadId || '').replace(/[^a-zA-Z0-9_]/g, '');
-    const index = Number(query.index ?? -1);
-    if (!uploadId || !Number.isInteger(index) || index < 0 || index >= 1_000_000) {
-      return reply.code(400).send({ error: 'uploadId e index inteiros válidos são obrigatórios.' });
-    }
-    const sessionKey = `${user.sub}_${uploadId}`;
-    if (completingSessions.has(sessionKey)) {
-      return reply.code(409).send({ error: 'Finalização deste upload já está em andamento.' });
-    }
-    const sessionDir = path.join(db.paths.chunksDir, sessionKey);
-    if (!fs.existsSync(sessionDir)) {
-      return reply.code(404).send({ error: 'Sessão de upload não encontrada.' });
-    }
+  // Encapsulated plugin: authenticates BEFORE Fastify buffers up to 95 MB of raw binary chunk body
+  await app.register(async (chunkApp) => {
+    chunkApp.addHook('onRequest', async (req, reply) => {
+      const user = requireAuth(req, reply);
+      if (!user) return reply;
+    });
 
-    if (!Buffer.isBuffer(req.body)) {
-      return reply.code(415).send({ error: 'Envie o bloco como application/octet-stream.' });
-    }
-    const bodyBuf = req.body;
-    const prevBytes = uploadSessionBytes.get(sessionKey) || 0;
-    if (prevBytes + bodyBuf.length > MAX_UPLOAD_SESSION_BYTES) {
-      await fsp.rm(sessionDir, { recursive: true, force: true }).catch(() => {});
-      uploadSessionBytes.delete(sessionKey);
-      return reply.code(413).send({ error: 'Limite máximo de 500 MB por pacote .apkg excedido.' });
-    }
-    uploadSessionBytes.set(sessionKey, prevBytes + bodyBuf.length);
-    const chunkPath = path.join(sessionDir, `part_${String(index).padStart(6, '0')}`);
-    await fsp.writeFile(chunkPath, bodyBuf);
-    return { ok: true, index, bytes: bodyBuf.length };
+    chunkApp.addContentTypeParser(
+      'application/octet-stream',
+      { parseAs: 'buffer', bodyLimit: 95 * 1024 * 1024 },
+      (_req, body, done) => {
+        done(null, body);
+      }
+    );
+
+    chunkApp.post('/api/apkg/upload/chunk', async (req, reply) => {
+      const user = requireAuth(req, reply);
+      if (!user) return;
+      const query = req.query as { uploadId?: string; index?: string };
+      const uploadId = String(query.uploadId || '').replace(/[^a-zA-Z0-9_]/g, '');
+      const index = Number(query.index ?? -1);
+      if (!uploadId || !Number.isInteger(index) || index < 0 || index >= 1_000_000) {
+        return reply.code(400).send({ error: 'uploadId e index inteiros válidos são obrigatórios.' });
+      }
+      const sessionKey = `${user.sub}_${uploadId}`;
+      if (completingSessions.has(sessionKey)) {
+        return reply.code(409).send({ error: 'Finalização deste upload já está em andamento.' });
+      }
+      const sessionDir = path.join(db.paths.chunksDir, sessionKey);
+      if (!fs.existsSync(sessionDir)) {
+        return reply.code(404).send({ error: 'Sessão de upload não encontrada.' });
+      }
+
+      if (!Buffer.isBuffer(req.body)) {
+        return reply.code(415).send({ error: 'Envie o bloco como application/octet-stream.' });
+      }
+      const bodyBuf = req.body;
+      const chunkMap = getSessionTrackedBytes(sessionKey);
+      // Re-seed from disk if server restarted while session directory remained
+      if (chunkMap.size === 0) {
+        const existingFiles = await fsp.readdir(sessionDir).catch(() => []);
+        for (const name of existingFiles) {
+          if (!name.startsWith('part_')) continue;
+          const idxNum = Number.parseInt(name.slice(5), 10);
+          if (!Number.isInteger(idxNum)) continue;
+          const st = await fsp.stat(path.join(sessionDir, name)).catch(() => null);
+          if (st?.isFile()) chunkMap.set(idxNum, st.size);
+        }
+      }
+      const prevChunkSize = chunkMap.get(index) || 0;
+      const nextTotal = sumChunkBytes(chunkMap) - prevChunkSize + bodyBuf.length;
+      if (nextTotal > MAX_UPLOAD_SESSION_BYTES) {
+        await fsp.rm(sessionDir, { recursive: true, force: true }).catch(() => {});
+        uploadSessionChunkBytes.delete(sessionKey);
+        return reply.code(413).send({ error: 'Limite máximo de 500 MB por pacote .apkg excedido.' });
+      }
+      chunkMap.set(index, bodyBuf.length);
+      const chunkPath = path.join(sessionDir, `part_${String(index).padStart(6, '0')}`);
+      inFlightChunkWrites.set(sessionKey, (inFlightChunkWrites.get(sessionKey) || 0) + 1);
+      try {
+        await fsp.writeFile(chunkPath, bodyBuf);
+      } finally {
+        const rem = (inFlightChunkWrites.get(sessionKey) || 1) - 1;
+        if (rem <= 0) inFlightChunkWrites.delete(sessionKey);
+        else inFlightChunkWrites.set(sessionKey, rem);
+      }
+      return { ok: true, index, bytes: bodyBuf.length };
+    });
   });
 
   app.post('/api/apkg/upload/complete', async (req, reply) => {
@@ -276,6 +357,9 @@ export async function registerApkgRoutes(
     if (!uploadId || !fs.existsSync(sessionDir)) {
       return reply.code(404).send({ error: 'Sessão de upload não encontrada.' });
     }
+    if ((inFlightChunkWrites.get(sessionKey) || 0) > 0) {
+      return reply.code(409).send({ error: 'Ainda há blocos sendo gravados neste upload. Tente novamente.' });
+    }
     if (completingSessions.has(sessionKey)) {
       return reply.code(409).send({ error: 'Finalização deste upload já está em andamento.' });
     }
@@ -291,7 +375,7 @@ export async function registerApkgRoutes(
         error: err instanceof Error ? err.message : 'Falha ao montar pacote .apkg.',
       });
     } finally {
-      uploadSessionBytes.delete(sessionKey);
+      uploadSessionChunkBytes.delete(sessionKey);
     }
 
     // Background Worker Thread mode: returns immediately in <15ms so Fastify & Cloudflare Tunnel NEVER timeout (502)!
@@ -315,26 +399,53 @@ export async function registerApkgRoutes(
       };
       importJobs.set(jobId, job);
 
-      const workerUrl = new URL('../apkg/importWorker.js', import.meta.url);
-      const worker = new Worker(workerUrl, {
-        workerData: {
-          dataDir: db.paths.rootDir,
-          userId: user.sub,
-          apkgPath: assembledApkg,
-          sessionDir,
-          preserveScheduling: body.preserveScheduling ?? true,
-          deckPrefix: body.deckPrefix?.trim() || undefined,
-        },
-      });
+      let worker: Worker;
+      try {
+        const workerUrl = new URL('../apkg/importWorker.js', import.meta.url);
+        worker = new Worker(workerUrl, {
+          workerData: {
+            dataDir: db.paths.rootDir,
+            userId: user.sub,
+            apkgPath: assembledApkg,
+            sessionDir,
+            preserveScheduling: body.preserveScheduling ?? true,
+            deckPrefix: body.deckPrefix?.trim() || undefined,
+          },
+        });
+      } catch (err) {
+        activeWorkers = Math.max(0, activeWorkers - 1);
+        completingSessions.delete(sessionKey);
+        job.status = 'error';
+        job.updatedAt = Date.now();
+        job.error = err instanceof Error ? err.message : 'Falha ao iniciar worker de importação.';
+        await fsp.rm(sessionDir, { recursive: true, force: true }).catch(() => {});
+        return reply.code(500).send({ error: job.error });
+      }
 
       let released = false;
+      let asyncTimeout: ReturnType<typeof setTimeout> | null = null;
       const releaseWorker = () => {
         if (!released) {
           released = true;
+          if (asyncTimeout) {
+            clearTimeout(asyncTimeout);
+            asyncTimeout = null;
+          }
           activeWorkers = Math.max(0, activeWorkers - 1);
           completingSessions.delete(sessionKey);
         }
       };
+
+      asyncTimeout = setTimeout(() => {
+        if (job.status === 'processing') {
+          job.updatedAt = Date.now();
+          job.status = 'error';
+          job.error = 'Tempo limite excedido (15 min) ao importar pacote .apkg.';
+        }
+        releaseWorker();
+        void worker.terminate();
+        void fsp.rm(sessionDir, { recursive: true, force: true }).catch(() => {});
+      }, ASYNC_WORKER_TIMEOUT_MS);
 
       worker.on('message', (msg: { type: string; pct?: number; phase?: string; result?: ApkgImportResult; error?: string }) => {
         job.updatedAt = Date.now();
@@ -364,7 +475,7 @@ export async function registerApkgRoutes(
 
       worker.on('exit', (code) => {
         releaseWorker();
-        if (code !== 0 && job.status === 'processing') {
+        if (job.status === 'processing') {
           job.updatedAt = Date.now();
           job.status = 'error';
           job.error = `Processo de importação encerrou inesperadamente (código ${code}).`;

@@ -66,7 +66,7 @@ export function resolveDeckConfig(
     ? deckConfigs.find((c) => c.id === deck.presetId && !c.deleted)
     : undefined;
   if (found) {
-    return { ...found };
+    return { ...createDefaultDeckConfig(), ...found };
   }
   return {
     ...fallback,
@@ -102,6 +102,7 @@ export function buildAnkiStudyQueue(params: {
   targetDeckId: string | null;
   nowMs?: number;
   rolloverHour?: number;
+  virtualSession?: boolean;
 }): StudyQueueResult {
   const {
     cards,
@@ -111,6 +112,7 @@ export function buildAnkiStudyQueue(params: {
     targetDeckId,
     nowMs = Date.now(),
     rolloverHour = 4,
+    virtualSession = false,
   } = params;
 
   const rootDeck = targetDeckId ? decks.find((d) => d.id === targetDeckId && !d.deleted) : undefined;
@@ -181,9 +183,13 @@ export function buildAnkiStudyQueue(params: {
       ? 9999
       : activeConfig.reviewsPerDay;
 
-  const remainingRevAllowance = Math.max(0, effectiveReviewLimit - reviewsDoneToday);
-  let remainingNewAllowance = Math.max(0, effectiveNewLimit - newDoneToday);
-  if (!activeConfig.newIgnoreReviewLimit && !rootDeck?.isFiltered) {
+  const remainingRevAllowance = virtualSession
+    ? 999_999
+    : Math.max(0, effectiveReviewLimit - reviewsDoneToday);
+  let remainingNewAllowance = virtualSession
+    ? 999_999
+    : Math.max(0, effectiveNewLimit - newDoneToday);
+  if (!virtualSession && !activeConfig.newIgnoreReviewLimit && !rootDeck?.isFiltered) {
     remainingNewAllowance = Math.min(
       remainingNewAllowance,
       Math.max(0, effectiveReviewLimit - reviewsDoneToday - newDoneToday)
@@ -205,8 +211,9 @@ export function buildAnkiStudyQueue(params: {
       continue;
     }
 
-    // Automatic sibling burying (unless this exact card is already in intraday learning from today)
+    // Automatic sibling burying (unless virtual cramming OR this exact card is already in intraday learning from today)
     if (
+      !virtualSession &&
       c.state === 0 &&
       activeConfig.buryNewSiblings &&
       !cardsStudiedTodayIds.has(c.id) &&
@@ -216,6 +223,7 @@ export function buildAnkiStudyQueue(params: {
       continue;
     }
     if (
+      !virtualSession &&
       c.state === 2 &&
       activeConfig.buryReviewSiblings &&
       !cardsStudiedTodayIds.has(c.id) &&
@@ -225,6 +233,7 @@ export function buildAnkiStudyQueue(params: {
       continue;
     }
     if (
+      !virtualSession &&
       (c.state === 1 || c.state === 3) &&
       c.scheduledDays >= 1 &&
       activeConfig.buryInterdayLearningSiblings &&
@@ -242,11 +251,11 @@ export function buildAnkiStudyQueue(params: {
         overdueLearning.push(c);
       } else if (c.due <= nowMs + collapseWindowMs) {
         lookaheadLearning.push(c);
-      } else if (c.due <= endOfTodayMs) {
+      } else if (c.due <= endOfTodayMs || virtualSession) {
         futureLearningToday.push(c);
       }
     } else if (c.state === 2) {
-      if (c.due <= endOfTodayMs || rootDeck?.isFiltered) {
+      if (c.due <= endOfTodayMs || rootDeck?.isFiltered || virtualSession) {
         rawReviews.push(c);
       }
     }
@@ -349,9 +358,17 @@ export function buildAnkiStudyQueue(params: {
     dueReviews.push(...rawReviews.slice(0, remainingRevAllowance));
   }
 
-  // Mix New & Due Reviews according to `activeConfig.newMix`
+  // Mix New & Due Reviews according to `activeConfig.newMix` (or preserve caller sortOrder in virtual sessions)
   let mixedMain: Card[] = [];
-  if (activeConfig.newMix === 'before_reviews') {
+  if (virtualSession) {
+    const inputOrder = new Map<string, number>();
+    cards.forEach((c, idx) => {
+      inputOrder.set(c.id, idx);
+    });
+    mixedMain = [...rawNew, ...rawReviews].sort(
+      (a, b) => (inputOrder.get(a.id) ?? 0) - (inputOrder.get(b.id) ?? 0)
+    );
+  } else if (activeConfig.newMix === 'before_reviews') {
     mixedMain = [...filteredSessionNew, ...dueReviews];
   } else if (activeConfig.newMix === 'after_reviews') {
     mixedMain = [...dueReviews, ...filteredSessionNew];
@@ -385,9 +402,9 @@ export function buildAnkiStudyQueue(params: {
   return {
     queue,
     counts: {
-      newCount: filteredSessionNew.length,
+      newCount: virtualSession ? rawNew.length : filteredSessionNew.length,
       learnCount: overdueLearning.length + lookaheadLearning.length,
-      reviewCount: dueReviews.length,
+      reviewCount: virtualSession ? rawReviews.length : dueReviews.length,
       buriedCount,
       nextLearningDueMs,
     },

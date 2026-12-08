@@ -313,11 +313,21 @@ export async function exportApkgToFile(
         cardNumMap.set(c.id, cid);
 
         const type = c.state;
-        const queue = c.suspended ? -1 : c.buried ? -2 : c.state;
+        const isIntradayLearning = (c.state === 1 || c.state === 3) && (c.scheduledDays ?? 0) < 1;
+        const isInterdayLearning = (c.state === 1 || c.state === 3) && (c.scheduledDays ?? 0) >= 1;
+        const queue = c.suspended
+          ? -1
+          : c.buried
+            ? -2
+            : isIntradayLearning
+              ? 1
+              : isInterdayLearning
+                ? 3
+                : c.state;
         let dueVal: number;
-        if (c.state === 2) {
+        if (c.state === 2 || isInterdayLearning) {
           dueVal = Math.round((c.due / 1000 - nowSecs) / 86_400);
-        } else if (c.state === 1 || c.state === 3) {
+        } else if (isIntradayLearning) {
           dueVal = Math.floor(c.due / 1000);
         } else {
           dueVal = c.customPosition ?? idx + 1;

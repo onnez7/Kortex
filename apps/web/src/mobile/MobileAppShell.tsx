@@ -268,7 +268,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = (props) => {
 
   return (
     <div className="kortex-mobile-shell flex-1 min-w-0 h-[100dvh] flex flex-col relative overflow-hidden">
-      <PomodoroMobileTopBar />
+      <PomodoroMobileTopBar hasTopSafeArea />
 
       {/* Subview Mode OR Main Tab Scroll Container */}
       {subView ? (

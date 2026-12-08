@@ -29,7 +29,26 @@ jobs:
         with:
           distribution: 'zulu'
           java-version: '17'
+      - name: Sync version from git tag (when triggered on v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          if echo "$TAG_VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            node -e "
+              const fs = require('fs');
+              const v = process.argv[1];
+              const p = 'apps/mobile/package.json';
+              const pkg = JSON.parse(fs.readFileSync(p, 'utf8'));
+              pkg.version = v;
+              fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');
+              const [maj, min, pat] = v.split('.').map(Number);
+              const code = maj * 10000 + min * 100 + pat;
+              fs.appendFileSync(process.env.GITHUB_ENV, 'ANDROID_VERSION_CODE=' + Math.max(2, code) + '\n');
+            " "$TAG_VER"
+          fi
       - name: Install dependencies, test & build web bundle
+        shell: bash
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         run: |
@@ -37,13 +56,16 @@ jobs:
           pnpm --filter @kortex/shared build
           pnpm --filter @kortex/shared test
           pnpm --filter @kortex/web build
+          pnpm --filter @kortex/web test
       - name: Sync Capacitor Android & assemble APK
         working-directory: apps/mobile
+        shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          REQUIRE_SIGNED_ANDROID: ${{ vars.REQUIRE_SIGNED_ANDROID }}
         run: |
           if [ ! -d "android" ]; then pnpm exec cap add android; fi
           pnpm exec cap sync android
@@ -55,6 +77,7 @@ jobs:
               echo "Missing Android keystore secrets" >&2
               exit 1
             fi
+            umask 077
             trap 'rm -f app/kortex-release.keystore' EXIT
             printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > app/kortex-release.keystore
             ./gradlew assembleRelease \
@@ -64,6 +87,11 @@ jobs:
               -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
             cp app/build/outputs/apk/release/app-release.apk ../Kortex-Android.apk
           else
+            if [ "$REQUIRE_SIGNED_ANDROID" = "true" ]; then
+              echo "::error::ANDROID_KEYSTORE_BASE64 is required when REQUIRE_SIGNED_ANDROID=true."
+              exit 1
+            fi
+            echo "::warning::ANDROID_KEYSTORE_BASE64 not set — building unsigned Kortex-Android-debug.apk."
             ./gradlew assembleDebug
             cp app/build/outputs/apk/debug/app-debug.apk ../Kortex-Android-debug.apk
           fi
@@ -88,7 +116,22 @@ jobs:
         with:
           node-version: 24
           cache: 'pnpm'
+      - name: Sync version from git tag (when triggered on v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          if echo "$TAG_VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            node -e "
+              const fs = require('fs');
+              const p = 'apps/desktop/package.json';
+              const pkg = JSON.parse(fs.readFileSync(p, 'utf8'));
+              pkg.version = process.argv[1];
+              fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');
+            " "$TAG_VER"
+          fi
       - name: Install dependencies, test & build bundles
+        shell: bash
         run: |
           pnpm install --frozen-lockfile
           pnpm --filter @kortex/shared build
@@ -97,6 +140,7 @@ jobs:
           pnpm --filter @kortex/web test
           pnpm --filter @kortex/desktop typecheck
       - name: Package Electron installers
+        shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: pnpm --filter @kortex/desktop build
@@ -109,3 +153,36 @@ jobs:
             apps/desktop/release/*.dmg
             apps/desktop/release/*.AppImage
             apps/desktop/release/*.deb
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-android, build-desktop]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          shopt -s nullglob
+          FILES=(release-assets/*.apk release-assets/*.exe release-assets/*.dmg release-assets/*.AppImage release-assets/*.deb)
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "No release assets found" >&2
+            exit 1
+          fi
+          ls -lh "${FILES[@]}"
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" "${FILES[@]}" --clobber --repo "${GITHUB_REPOSITORY}"
+          else
+            gh release create "${GITHUB_REF_NAME}" "${FILES[@]}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "Kortex ${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi

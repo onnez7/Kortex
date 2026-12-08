@@ -434,8 +434,8 @@ export function importApkgFromFile(
           data: string;
         }>;
 
-        // Allocate ONE batch USN instead of 20,000 individual UPDATE queries!
-        const batchUsn = omusubiDb.nextUsn(userId);
+        // Allocate USNs *inside* each transaction batch so concurrent `/api/sync` snapshots
+        // never observe an incremented `usn_counter` ahead of uncommitted imported rows.
 
         const existingDecksByName = new Map<string, Deck>();
         const activeDeckIds = new Set<string>();
@@ -471,7 +471,7 @@ export function importApkgFromFile(
         }
 
         const deckIdRemap = new Map<string, string>();
-        const ensureDeckHierarchy = (fullName: string, desc = ''): string => {
+        const ensureDeckHierarchy = (fullName: string, desc: string, usn: number): string => {
           const parts = fullName
             .split('::')
             .map((p) => p.trim())
@@ -493,7 +493,7 @@ export function importApkgFromFile(
                 newLimitPerDay: 25,
                 reviewLimitPerDay: 200,
                 updatedAt: now,
-                usn: batchUsn,
+                usn,
               });
               existingDecksByName.set(subPath.toLowerCase(), created);
               lastId = created.id;
@@ -504,17 +504,18 @@ export function importApkgFromFile(
         };
 
         omusubiDb.transaction(() => {
+          const metaUsn = omusubiDb.nextUsn(userId);
           const usedDeckIds = new Set(srcCards.map((c) => String(c.did)));
           for (const [srcDid, info] of sourceDecks.entries()) {
             if (usedDeckIds.has(srcDid) || sourceDecks.size === 1) {
-              deckIdRemap.set(srcDid, ensureDeckHierarchy(info.name, info.description));
+              deckIdRemap.set(srcDid, ensureDeckHierarchy(info.name, info.description, metaUsn));
             }
           }
 
           const usedNotetypeIds = new Set(srcNotes.map((n) => String(n.mid)));
           for (const [srcMid, nt] of sourceNotetypes.entries()) {
             if (usedNotetypeIds.has(srcMid)) {
-              omusubiDb.upsertNotetype(userId, { ...nt, usn: batchUsn });
+              omusubiDb.upsertNotetype(userId, { ...nt, usn: metaUsn });
               importedNotetypes += 1;
             }
           }
@@ -522,14 +523,15 @@ export function importApkgFromFile(
 
         // Pre-compile SQLite statements ONCE for fast O(1) batch execution
         const stmtUpsertNote = omusubiDb.db.prepare(`
-          INSERT INTO notes (id, user_id, guid, notetype_id, fields_json, tags_json, deleted, updated_at, usn)
-          VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
+          INSERT INTO notes (id, user_id, guid, notetype_id, fields_json, tags_json, deleted, created_at, updated_at, usn)
+          VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
           ON CONFLICT(user_id, id) DO UPDATE SET
             guid = excluded.guid,
             notetype_id = excluded.notetype_id,
             fields_json = excluded.fields_json,
             tags_json = excluded.tags_json,
             deleted = 0,
+            created_at = COALESCE(notes.created_at, excluded.created_at),
             updated_at = excluded.updated_at,
             usn = excluded.usn
         `);
@@ -539,9 +541,9 @@ export function importApkgFromFile(
             id, user_id, note_id, deck_id, ord, state, due, stability, difficulty,
             elapsed_days, scheduled_days, reps, lapses, step_index, last_review, flags,
             suspended, buried, original_deck_id, original_due, custom_position,
-            deleted, updated_at, usn
+            deleted, created_at, updated_at, usn
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 0, NULL, NULL, NULL, 0, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, NULL, NULL, NULL, 0, ?, ?, ?)
           ON CONFLICT(user_id, id) DO UPDATE SET
             note_id = excluded.note_id,
             deck_id = excluded.deck_id,
@@ -557,7 +559,9 @@ export function importApkgFromFile(
             last_review = excluded.last_review,
             flags = excluded.flags,
             suspended = excluded.suspended,
+            buried = excluded.buried,
             deleted = 0,
+            created_at = COALESCE(cards.created_at, excluded.created_at),
             updated_at = excluded.updated_at,
             usn = excluded.usn
         `);
@@ -578,6 +582,7 @@ export function importApkgFromFile(
           }
           const slice = srcNotes.slice(offset, offset + NOTE_CHUNK);
           omusubiDb.transaction(() => {
+            const chunkUsn = omusubiDb.nextUsn(userId);
             for (const sn of slice) {
               const fields = String(sn.flds || '').split('\x1f');
               const tags = String(sn.tags || '')
@@ -601,7 +606,8 @@ export function importApkgFromFile(
                     JSON.stringify(fields),
                     JSON.stringify(tags),
                     now,
-                    batchUsn
+                    now,
+                    chunkUsn
                   );
                   importedNotes += 1;
                 } else {
@@ -620,7 +626,8 @@ export function importApkgFromFile(
                 JSON.stringify(fields),
                 JSON.stringify(tags),
                 now,
-                batchUsn
+                now,
+                chunkUsn
               );
               noteIdRemap.set(String(sn.id), newNoteId);
               existingNoteByGuid.set(safeGuid, { id: newNoteId, notetypeId: targetNtId });
@@ -642,6 +649,7 @@ export function importApkgFromFile(
           }
           const slice = srcCards.slice(offset, offset + CARD_CHUNK);
           omusubiDb.transaction(() => {
+            const chunkUsn = omusubiDb.nextUsn(userId);
             for (const sc of slice) {
               const targetNoteId = noteIdRemap.get(String(sc.nid));
               if (!targetNoteId) continue;
@@ -657,7 +665,7 @@ export function importApkgFromFile(
               let targetDeckId = deckIdRemap.get(String(sc.did));
               if (!targetDeckId) {
                 if (!fallbackImportDeckId) {
-                  fallbackImportDeckId = ensureDeckHierarchy('Importados');
+                  fallbackImportDeckId = ensureDeckHierarchy('Importados', '', chunkUsn);
                 }
                 targetDeckId = fallbackImportDeckId;
               }
@@ -695,8 +703,10 @@ export function importApkgFromFile(
                 sched.lastReview ?? null,
                 sched.flags,
                 sched.suspended ? 1 : 0,
+                sched.buried ? 1 : 0,
                 now,
-                batchUsn
+                now,
+                chunkUsn
               );
               importedCards += 1;
             }

@@ -1662,3 +1662,177 @@ test('Audit Onda 3: created_at persistence, social profile sectionUpdatedAt, saf
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('Audit Onda 4+5: pre-body chunk auth, relearning APKG export queue, private share update preservation, media safety & check-db gating', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kortex-onda45-test-'));
+  const { app, db } = await createServer({ dataDir: tempDir, logger: false });
+
+  try {
+    // 1. Unauthenticated chunk upload must fail with 401 before buffering body
+    const unauthChunk = await app.inject({
+      method: 'POST',
+      url: '/api/apkg/upload/chunk?uploadId=up_fake&index=0',
+      headers: { 'content-type': 'application/octet-stream' },
+      payload: Buffer.from('hello-unauth'),
+    });
+    assert.equal(unauthChunk.statusCode, 401);
+
+    const reg = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: { username: 'onda45_user', password: 'password12345' },
+    });
+    assert.equal(reg.statusCode, 200);
+    const { token, user } = reg.json() as { token: string; user: { id: string; username: string } };
+    const headers = { authorization: `Bearer ${token}` };
+
+    // 2. Updating a private share without specifying `isPublic` must preserve `isPublic: false`
+    const createdShare = await app.inject({
+      method: 'POST',
+      url: '/api/shares',
+      headers,
+      payload: { deckId: 'deck-welcome', title: 'Link Privado', isPublic: false },
+    });
+    assert.equal(createdShare.statusCode, 200);
+    const code = (createdShare.json() as { share: { code: string; isPublic: boolean } }).share.code;
+    const updatedShare = await app.inject({
+      method: 'POST',
+      url: '/api/shares',
+      headers,
+      payload: { deckId: 'deck-welcome', title: 'Link Privado v2' },
+    });
+    assert.equal(updatedShare.statusCode, 200);
+    assert.equal((updatedShare.json() as { share: { isPublic: boolean } }).share.isPublic, false);
+    const pubCheck = await app.inject({ method: 'GET', url: `/api/shares/${code}` });
+    assert.equal(pubCheck.statusCode, 404);
+
+    // 3. checkMedia detects <audio>/<video> and bare IO filenames; deleteUnusedMedia refuses deleting live media
+    db.registerMediaFile(user.id, 'live_audio.mp3', Buffer.from('mp3'), 'audio/mpeg');
+    db.registerMediaFile(user.id, 'live_io.png', Buffer.from('png'), 'image/png');
+    db.registerMediaFile(user.id, 'orphan.png', Buffer.from('old'), 'image/png');
+    const now = Date.now();
+    db.upsertNote(user.id, {
+      id: 'n-media-tags',
+      guid: 'g-media-tags',
+      notetypeId: 'nt-basic',
+      fields: ['<audio src="/api/media/live_audio.mp3"></audio>', 'Back'],
+      tags: [],
+      createdAt: now,
+      updatedAt: now,
+      usn: 0,
+    });
+    db.upsertNote(user.id, {
+      id: 'n-io-bare',
+      guid: 'g-io-bare',
+      notetypeId: 'nt-image-occlusion',
+      fields: ['live_io.png', '[]'],
+      tags: [],
+      createdAt: now,
+      updatedAt: now,
+      usn: 0,
+    });
+    const mediaReport = db.checkMedia(user.id);
+    assert.ok(!mediaReport.unusedFiles.includes('live_audio.mp3'));
+    assert.ok(!mediaReport.unusedFiles.includes('live_io.png'));
+    assert.ok(mediaReport.unusedFiles.includes('orphan.png'));
+
+    const deletedCount = db.deleteUnusedMedia(user.id, ['live_audio.mp3', 'live_io.png', 'orphan.png']);
+    assert.equal(deletedCount, 1);
+    const remainingNames = db.getMediaManifest(user.id).map((m) => m.filename);
+    assert.ok(remainingNames.includes('live_audio.mp3'));
+    assert.ok(remainingNames.includes('live_io.png'));
+    assert.ok(!remainingNames.includes('orphan.png'));
+
+    // 4. Non-admin check-db skips global PRAGMA integrity_check safely
+    const checkDbRes = await app.inject({
+      method: 'POST',
+      url: '/api/maintenance/check-db',
+      headers,
+    });
+    assert.equal(checkDbRes.statusCode, 200);
+    assert.equal((checkDbRes.json() as { pragmaChecked: boolean }).pragmaChecked, false);
+
+    // 5. Relearning cards export with queue=1 (intraday epoch secs) / queue=3 (interday day offset)
+    const intradayDue = now + 600_000;
+    const interdayDue = now + 3 * 86_400_000;
+    db.upsertCard(user.id, {
+      id: 'c-relearn-intra',
+      noteId: 'n-media-tags',
+      deckId: 'deck-welcome',
+      ord: 0,
+      state: 3,
+      due: intradayDue,
+      stability: 2,
+      difficulty: 5,
+      elapsedDays: 0,
+      scheduledDays: 0,
+      reps: 3,
+      lapses: 1,
+      lastReview: now,
+      flags: 0,
+      suspended: false,
+      buried: false,
+      createdAt: now,
+      updatedAt: now,
+      usn: 0,
+    });
+    db.upsertCard(user.id, {
+      id: 'c-relearn-inter',
+      noteId: 'n-io-bare',
+      deckId: 'deck-welcome',
+      ord: 0,
+      state: 3,
+      due: interdayDue,
+      stability: 4,
+      difficulty: 5,
+      elapsedDays: 1,
+      scheduledDays: 3,
+      reps: 4,
+      lapses: 1,
+      lastReview: now,
+      flags: 0,
+      suspended: false,
+      buried: false,
+      createdAt: now,
+      updatedAt: now,
+      usn: 0,
+    });
+
+    const expRes = await app.inject({
+      method: 'GET',
+      url: '/api/apkg/export?deckId=deck-welcome&format=apkg',
+      headers,
+    });
+    assert.equal(expRes.statusCode, 200);
+    const zipPath = path.join(tempDir, 'relearn-export.apkg');
+    fs.writeFileSync(zipPath, expRes.rawPayload);
+    const reader = new ZipFileReader(zipPath);
+    try {
+      const colBytes = reader.readEntry('collection.anki21') || reader.readEntry('collection.anki2');
+      assert.ok(colBytes);
+      const colPath = path.join(tempDir, 'exported-col.sqlite');
+      fs.writeFileSync(colPath, colBytes);
+      const colDb = new DatabaseSync(colPath, { readOnly: true });
+      try {
+        const relearnRows = colDb
+          .prepare('SELECT type, queue, due, ivl FROM cards WHERE type = 3 ORDER BY ivl ASC')
+          .all() as Array<{ type: number; queue: number; due: number; ivl: number }>;
+        assert.equal(relearnRows.length, 2);
+        // Intraday relearning -> queue=1 with epoch seconds
+        assert.equal(relearnRows[0].queue, 1);
+        assert.ok(relearnRows[0].due > 1_000_000_000);
+        // Interday relearning -> queue=3 with small day offset
+        assert.equal(relearnRows[1].queue, 3);
+        assert.ok(relearnRows[1].due >= 2 && relearnRows[1].due <= 4);
+      } finally {
+        colDb.close();
+      }
+    } finally {
+      reader.close();
+    }
+  } finally {
+    await app.close();
+    db.db.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

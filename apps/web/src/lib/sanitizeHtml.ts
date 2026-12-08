@@ -128,11 +128,36 @@ const CARD_ALLOWED_ATTR = [
   'y2',
 ];
 
+function stripCssCommentsFixpoint(input: string): string {
+  let out = input;
+  for (let i = 0; i < 8; i++) {
+    const next = out.replace(/\/\*[\s\S]*?\*\//g, '');
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+const LOGICAL_OFFSET_PROPS = new Set([
+  'inset',
+  'inset-block',
+  'inset-block-start',
+  'inset-block-end',
+  'inset-inline',
+  'inset-inline-start',
+  'inset-inline-end',
+  'top',
+  'left',
+  'right',
+  'bottom',
+]);
+
 function sanitizeInlineStyleValue(rawStyle: string, isIoSvg: boolean): string {
   if (!rawStyle) return '';
   const safeDecls: string[] = [];
-  const decommented = rawStyle.replace(/\/\*[\s\S]*?\*\//g, '');
+  const decommented = stripCssCommentsFixpoint(rawStyle);
   for (const decl of decommented.split(';')) {
+    if (decl.includes('/*') || decl.includes('*/')) continue;
     const colonIdx = decl.indexOf(':');
     if (colonIdx <= 0) continue;
     const prop = decl.slice(0, colonIdx).trim().toLowerCase();
@@ -140,7 +165,7 @@ function sanitizeInlineStyleValue(rawStyle: string, isIoSvg: boolean): string {
     if (!prop || !val) continue;
     if (
       /\\/.test(decl) ||
-      /(?:url\s*\(|image-set\s*\(|expression\s*\(|@import|behavior\s*:|-moz-binding)/i.test(decl)
+      /(?:url\s*\(|src\s*\(|image-set\s*\(|expression\s*\(|@import|behavior\s*:|-moz-binding)/i.test(decl)
     ) {
       continue;
     }
@@ -150,7 +175,7 @@ function sanitizeInlineStyleValue(rawStyle: string, isIoSvg: boolean): string {
       if (/^absolute\b/.test(normalizedPos) && !isIoSvg) continue;
     }
     if (prop === 'z-index') continue;
-    if ((prop === 'inset' || prop === 'top' || prop === 'left' || prop === 'right' || prop === 'bottom') && !isIoSvg) {
+    if (LOGICAL_OFFSET_PROPS.has(prop) && !isIoSvg) {
       continue;
     }
     safeDecls.push(`${prop}: ${val}`);
@@ -212,26 +237,50 @@ function decodeCssEscapes(input: string): string {
   });
 }
 
+function isSafeCssUrl(rawArg: string): boolean {
+  const unquoted = rawArg
+    .trim()
+    .replace(/^['"]|['"]$/g, '')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .trim();
+  if (!unquoted) return false;
+  if (unquoted.startsWith('//') || unquoted.startsWith('/\\')) return false;
+  if (/^\/api\/media\//i.test(unquoted)) return true;
+  if (/^data:image\/(?:png|jpe?g|gif|webp|avif);/i.test(unquoted)) return true;
+  // Allow plain relative asset paths without any URI scheme (`:`) or leading `//`
+  if (!unquoted.includes(':') && !unquoted.startsWith('/')) return true;
+  return false;
+}
+
 /**
  * Sanitizes untrusted card or note CSS before assigning to `<style>.textContent`.
- * Prevents `</style>` breakout, `@import` data exfiltration, legacy expression/behavior vectors,
- * and external `url(https://...)` tracking requests.
+ * Uses a single fixpoint loop to prevent nested comments, escaped comments/schemes,
+ * `</style>` reconstruction, `@import` / `@font-face` exfiltration, legacy vectors,
+ * and non-allowlisted `url(...)` / `src(...)` references.
  */
 export function sanitizeCardCss(rawCss: string): string {
   if (!rawCss) return '';
-  let css = decodeCssEscapes(rawCss.replace(/\/\*[\s\S]*?\*\//g, '')).replace(/\\/g, '');
-  let prev = '';
-  while (css !== prev) {
-    prev = css;
-    css = css.replace(/<\/?style\b[^>]*>/gi, '');
+  let css = rawCss;
+  for (let pass = 0; pass < 10; pass++) {
+    const prev = css;
+    css = stripCssCommentsFixpoint(css);
+    css = decodeCssEscapes(css).replace(/\\/g, '');
+    css = stripCssCommentsFixpoint(css).replace(/\/\*|\*\//g, '');
+    css = css
+      .replace(/<\/?style\b[^>]*>/gi, '')
+      .replace(/@import\b[^;]*;?/gi, '')
+      .replace(/@font-face\s*\{[^}]*\}/gi, '')
+      .replace(/expression\s*\([^)]*\)/gi, '')
+      .replace(/behavior\s*:[^;]*;?/gi, '')
+      .replace(/-moz-binding\s*:[^;]*;?/gi, '')
+      .replace(/image-set\s*\([^)]*\)/gi, 'none')
+      .replace(/\bsrc\s*\([^)]*\)/gi, 'none')
+      .replace(/url\s*\(([^)]*)\)/gi, (full, inner: string) =>
+        isSafeCssUrl(inner) ? full : 'none'
+      );
+    if (css === prev) break;
   }
-  return css
-    .replace(/@import\b[^;]*;?/gi, '')
-    .replace(/expression\s*\([^)]*\)/gi, '')
-    .replace(/behavior\s*:[^;]*;?/gi, '')
-    .replace(/-moz-binding\s*:[^;]*;?/gi, '')
-    .replace(/image-set\s*\([^)]*\)/gi, 'none')
-    .replace(/url\s*\(\s*['"]?\s*(?:https?:|\/\/|javascript:|data:image\/svg\+xml)[^)]*\)/gi, 'none');
+  return css;
 }
 
 /**

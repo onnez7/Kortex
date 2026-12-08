@@ -51,7 +51,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tzdata sqlite3 zstd tar curl ca-certificates python3 python3-venv && \
     python3 -m venv /opt/anki-venv && \
     /opt/anki-venv/bin/pip install --no-cache-dir --upgrade pip && \
-    /opt/anki-venv/bin/pip install --no-cache-dir anki && \
+    /opt/anki-venv/bin/pip install --no-cache-dir anki==26.9.5 && \
     rm -rf /var/lib/apt/lists/* /root/.cache
 
 WORKDIR /app
@@ -81,7 +81,8 @@ COPY --chown=node:node --from=builder /app/apps/web/dist ./apps/web/dist
 
 COPY docker/backup.sh /usr/local/bin/kortex-backup
 COPY docker/restore.sh /usr/local/bin/kortex-restore
-RUN chmod +x /usr/local/bin/kortex-backup /usr/local/bin/kortex-restore && \
+RUN sed -i 's/\r$//' /usr/local/bin/kortex-backup /usr/local/bin/kortex-restore && \
+    chmod +x /usr/local/bin/kortex-backup /usr/local/bin/kortex-restore && \
     ln -sf /usr/local/bin/kortex-backup /usr/local/bin/omusubi-backup
 
 USER node

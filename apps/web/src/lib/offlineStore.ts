@@ -440,7 +440,11 @@ export async function loadLocalSnapshot(): Promise<{
   const startOfStudyDay = getStartOfStudyDayMs(Date.now(), rolloverHour);
   const lastUnburyCheck = await getMeta<number>('lastUnburyDayMs', 0);
   if (lastUnburyCheck < startOfStudyDay) {
-    const buriedCards = cards.filter((c) => !c.deleted && c.buried);
+    // Only auto-unbury cards that were buried BEFORE the start of today's study day
+    // so fresh re-logins (`lastUnburyCheck === 0`) never unbury cards buried earlier today.
+    const buriedCards = cards.filter(
+      (c) => !c.deleted && c.buried && (c.updatedAt || 0) < startOfStudyDay
+    );
     if (buriedCards.length > 0) {
       const nowUnbury = Date.now();
       for (const bc of buriedCards) {
@@ -1103,9 +1107,9 @@ export async function undoLocalReview(
   previousCard: Card,
   reviewLogId: string
 ): Promise<void> {
-  await localDb.cards.put({ ...previousCard, updatedAt: Date.now() });
-  await localDb.revlogs.delete(reviewLogId);
-  await localDb.transaction('rw', localDb.meta, async () => {
+  await localDb.transaction('rw', [localDb.cards, localDb.revlogs, localDb.meta], async () => {
+    await localDb.cards.put({ ...previousCard, updatedAt: Date.now() });
+    await localDb.revlogs.delete(reviewLogId);
     const raw = await getMeta<Partial<DirtyQueues>>('dirty', {});
     const dirty: DirtyQueues = { ...EMPTY_DIRTY, ...raw };
     if (!dirty.cards.includes(previousCard.id)) {
@@ -1391,12 +1395,12 @@ export async function upsertLocalHashiNote(
 
 let sessionEpoch = 0;
 let syncInFlight: Promise<{ pulledCards: number; pushedItems: number }> | null = null;
+let queuedSyncPromise: Promise<{ pulledCards: number; pushedItems: number }> | null = null;
 let queuedForceFullPull = false;
-let queuedDeltaSync = false;
 
 /**
  * Bidirectional Delta Sync between Local IndexedDB and Self-Hosted Docker Server
- * (respecting Kortex Sync Policy, queuing concurrent pulls/pushes, and guarding session boundaries).
+ * (respecting Kortex Sync Policy, queuing concurrent pulls/pushes cleanly, and guarding session boundaries).
  */
 export async function performDeltaSync(forceFullPull = false): Promise<{
   pulledCards: number;
@@ -1404,37 +1408,52 @@ export async function performDeltaSync(forceFullPull = false): Promise<{
 }> {
   if (syncInFlight) {
     if (forceFullPull) queuedForceFullPull = true;
-    else queuedDeltaSync = true;
-    try {
-      const first = await syncInFlight;
-      if (queuedForceFullPull || queuedDeltaSync) {
-        const nextForce = queuedForceFullPull;
-        queuedForceFullPull = false;
-        queuedDeltaSync = false;
-        return performDeltaSync(nextForce);
-      }
-      return first;
-    } catch (err) {
-      queuedForceFullPull = false;
-      queuedDeltaSync = false;
-      throw err;
+    if (!queuedSyncPromise) {
+      const waitEpoch = sessionEpoch;
+      const prevFlight = syncInFlight;
+      const followUp = prevFlight.then(
+        () => {
+          const nextForce = queuedForceFullPull;
+          queuedForceFullPull = false;
+          if (queuedSyncPromise === followUp) queuedSyncPromise = null;
+          if (waitEpoch !== sessionEpoch || !getAuthToken()) {
+            return { pulledCards: 0, pushedItems: 0 };
+          }
+          return performDeltaSync(nextForce);
+        },
+        (err) => {
+          queuedForceFullPull = false;
+          if (queuedSyncPromise === followUp) queuedSyncPromise = null;
+          if (waitEpoch !== sessionEpoch) {
+            return { pulledCards: 0, pushedItems: 0 };
+          }
+          throw err;
+        }
+      );
+      queuedSyncPromise = followUp;
     }
+    return queuedSyncPromise;
   }
   const startEpoch = sessionEpoch;
-  syncInFlight = performDeltaSyncInternal(forceFullPull, startEpoch).finally(() => {
-    syncInFlight = null;
+  const startToken = getAuthToken();
+  const currentPromise = performDeltaSyncInternal(forceFullPull, startEpoch, startToken).finally(() => {
+    if (syncInFlight === currentPromise) {
+      syncInFlight = null;
+    }
   });
-  return syncInFlight;
+  syncInFlight = currentPromise;
+  return currentPromise;
 }
 
 async function performDeltaSyncInternal(
   forceFullPull = false,
-  startEpoch = sessionEpoch
+  startEpoch = sessionEpoch,
+  startToken = getAuthToken()
 ): Promise<{
   pulledCards: number;
   pushedItems: number;
 }> {
-  if (!getAuthToken()) {
+  if (!startToken) {
     throw new Error('Conecte-se à sua conta do Homelab antes de sincronizar.');
   }
 
@@ -1492,10 +1511,14 @@ async function performDeltaSyncInternal(
     changes,
   });
 
-  if (startEpoch !== sessionEpoch || !getAuthToken()) {
+  const isSessionStillValid = () =>
+    startEpoch === sessionEpoch && Boolean(startToken) && getAuthToken() === startToken;
+
+  if (!isSessionStillValid()) {
     return { pulledCards: 0, pushedItems: 0 };
   }
 
+  let abortedInsideTx = false;
   await localDb.transaction(
     'rw',
     [
@@ -1509,6 +1532,10 @@ async function performDeltaSyncInternal(
       localDb.meta,
     ],
     async () => {
+      if (!isSessionStillValid()) {
+        abortedInsideTx = true;
+        return;
+      }
       // Read liveDirty BEFORE applying remote changes so concurrent local edits made while sync was in flight are NEVER clobbered!
       const liveDirty: DirtyQueues = {
         ...EMPTY_DIRTY,
@@ -1600,16 +1627,22 @@ async function performDeltaSyncInternal(
         const localCur = localCurBefore;
         const remoteNorm = normalizeUserSettings(pull.changes.settings);
         const pol = localCur.syncPolicy;
-        // Preserve device-local mobile/desktop preferences and any domains edited while sync was in-flight
+        // Preserve device-local preferences ONLY after initial sync or explicit local edits
+        // (so logging into a fresh device restores saved server mobileSettings/desktopSettings).
         const devicePreserved: SettingsDomain =
           isNativeMobileRuntime() || isTouchMobileViewport() ? 'mobile' : 'desktop';
+        const hasLocalDevicePref =
+          lastSyncUsn > 0 || (localCur.sectionUpdatedAt?.[devicePreserved] ?? 0) > 0;
         const inFlightDomains: SettingsDomain[] = localSettingsModifiedInFlight
           ? changes.settings
             ? detectChangedSettingsDomains(normalizeUserSettings(changes.settings), localCurBefore)
-            : ['ui', 'profile', 'gamification', 'studyTools']
+            : ['ui', 'profile', 'gamification', 'studyTools', 'mobile', 'desktop']
           : [];
         const preserveDomains = Array.from(
-          new Set<SettingsDomain>([devicePreserved, ...inFlightDomains])
+          new Set<SettingsDomain>([
+            ...(hasLocalDevicePref ? [devicePreserved] : []),
+            ...inFlightDomains,
+          ])
         );
         const preserveSet = new Set(preserveDomains);
 
@@ -1683,6 +1716,10 @@ async function performDeltaSyncInternal(
     }
   );
 
+  if (abortedInsideTx) {
+    return { pulledCards: 0, pushedItems: 0 };
+  }
+
   return {
     pulledCards: pull.changes.cards.length,
     pushedItems,
@@ -1711,8 +1748,9 @@ export async function createLocalPreSyncBackup(): Promise<void> {
 
 export async function clearLocalSessionData(): Promise<void> {
   sessionEpoch += 1;
+  syncInFlight = null;
+  queuedSyncPromise = null;
   queuedForceFullPull = false;
-  queuedDeltaSync = false;
   await clearOfflineMediaCache().catch(() => {});
   await localDb.transaction(
     'rw',

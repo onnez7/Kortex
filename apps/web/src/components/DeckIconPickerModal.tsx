@@ -40,7 +40,8 @@ export const DeckIconPickerModal: React.FC<DeckIconPickerModalProps> = ({
     try {
       if (getAuthToken()) {
         const up = await uploadMediaFileApi(file);
-        setDraftIcon(resolveMediaUrl(up.filename));
+        // Never persist `?token=<JWT>` inside `deck.icon`; `resolveMediaUrl()` runs at render time
+        setDraftIcon(`/api/media/${encodeURIComponent(up.filename)}`);
       } else {
         const dataUrl = await new Promise<string>((resolve, reject) => {
           const r = new FileReader();

@@ -64,8 +64,17 @@ export const DOMAIN_FIELD_MAP: Record<SettingsDomain, readonly (keyof UserSettin
   desktop: DESKTOP_DOMAIN_KEYS,
 };
 
-function fixLegacyWallpaperUrl(url: string | undefined, fallback: string): string {
-  if (!url) return url ?? fallback;
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return Boolean(v && typeof v === 'object' && !Array.isArray(v));
+}
+
+function asObject<T extends object>(v: unknown): Partial<T> {
+  return isPlainObject(v) ? (v as Partial<T>) : {};
+}
+
+function fixLegacyWallpaperUrl(url: unknown, fallback: string): string {
+  if (url === '') return '';
+  if (typeof url !== 'string') return fallback;
   if (url.includes('/assets/onigiri/wallpapers/mountain-dusk.png')) {
     return '/assets/wallpapers/mountain-dusk.svg';
   }
@@ -84,8 +93,8 @@ function fixLegacyWallpaperUrl(url: string | undefined, fallback: string): strin
   return url;
 }
 
-function fixLegacyProfileUrl(url: string | undefined, fallback: string): string {
-  if (!url) return fallback;
+function fixLegacyProfileUrl(url: unknown, fallback: string): string {
+  if (typeof url !== 'string' || !url) return fallback;
   if (url.includes('/assets/onigiri/profile/onigiri-san.png')) return '/assets/kortex/avatar.svg';
   if (url.includes('/assets/onigiri/profile/onigiri-bg.png')) return '/assets/kortex/cover.svg';
   return url;
@@ -96,7 +105,7 @@ function fixLegacyProfileUrl(url: string | undefined, fallback: string): string 
  */
 export function normalizeUserSettings(raw?: Partial<UserSettings>): UserSettings {
   const defaults = createDefaultUserSettings();
-  if (!raw) return defaults;
+  if (!isPlainObject(raw)) return defaults;
 
   const existingWidgets = Array.isArray(raw.bentoWidgets)
     ? raw.bentoWidgets.filter(
@@ -122,9 +131,14 @@ export function normalizeUserSettings(raw?: Partial<UserSettings>): UserSettings
   const normalizedGreeting =
     raw.greetingTitle === 'Welcome to Onigiri!' ? '' : (raw.greetingTitle ?? defaults.greetingTitle);
 
-  const mergedProfile = { ...defaults.profile!, ...(raw.profile || {}) };
+  const rawProfile = asObject<NonNullable<UserSettings['profile']>>(raw.profile);
+  const mergedProfile = { ...defaults.profile!, ...rawProfile };
   mergedProfile.avatarUrl = fixLegacyProfileUrl(mergedProfile.avatarUrl, defaults.profile!.avatarUrl);
   mergedProfile.bannerUrl = fixLegacyProfileUrl(mergedProfile.bannerUrl, defaults.profile!.bannerUrl);
+
+  const rawKome = asObject<NonNullable<UserSettings['komeSettings']>>(raw.komeSettings);
+  const rawGame = asObject<GamificationState>(raw.gamification);
+  const rawTools = asObject<NonNullable<UserSettings['studyTools']>>(raw.studyTools);
 
   return {
     ...defaults,
@@ -135,34 +149,51 @@ export function normalizeUserSettings(raw?: Partial<UserSettings>): UserSettings
     wallpaperLight: fixLegacyWallpaperUrl(raw.wallpaperLight, defaults.wallpaperLight),
     bentoWidgets: existingWidgets.length > 0 ? existingWidgets : defaults.bentoWidgets,
     profile: mergedProfile,
-    syncPolicy: { ...defaults.syncPolicy!, ...(raw.syncPolicy || {}) },
-    immersion: { ...defaults.immersion!, ...(raw.immersion || {}) },
-    typography: { ...defaults.typography!, ...(raw.typography || {}) },
-    menuStyle: { ...defaults.menuStyle!, ...(raw.menuStyle || {}) },
-    sidebarStyle: { ...defaults.sidebarStyle!, ...(raw.sidebarStyle || {}) },
-    overviewStyle: { ...defaults.overviewStyle!, ...(raw.overviewStyle || {}) },
-    reviewerStyle: { ...defaults.reviewerStyle!, ...(raw.reviewerStyle || {}) },
-    studyTools: { ...defaults.studyTools!, ...(raw.studyTools || {}) },
+    syncPolicy: { ...defaults.syncPolicy!, ...asObject(raw.syncPolicy) },
+    immersion: { ...defaults.immersion!, ...asObject(raw.immersion) },
+    typography: { ...defaults.typography!, ...asObject(raw.typography) },
+    menuStyle: { ...defaults.menuStyle!, ...asObject(raw.menuStyle) },
+    sidebarStyle: { ...defaults.sidebarStyle!, ...asObject(raw.sidebarStyle) },
+    overviewStyle: { ...defaults.overviewStyle!, ...asObject(raw.overviewStyle) },
+    reviewerStyle: { ...defaults.reviewerStyle!, ...asObject(raw.reviewerStyle) },
+    studyTools: {
+      ...defaults.studyTools!,
+      ...rawTools,
+      pomodoroHistory: Array.isArray(rawTools.pomodoroHistory)
+        ? rawTools.pomodoroHistory
+        : defaults.studyTools!.pomodoroHistory,
+    },
     komeSettings: {
       ...defaults.komeSettings!,
-      ...(raw.komeSettings || {}),
+      ...rawKome,
       activeCardColors: {
         ...defaults.komeSettings!.activeCardColors,
-        ...(raw.komeSettings?.activeCardColors || {}),
+        ...asObject(rawKome.activeCardColors),
       },
     },
     galleryAssets: Array.isArray(raw.galleryAssets) ? raw.galleryAssets : defaults.galleryAssets,
-    mobileSettings: { ...defaults.mobileSettings!, ...(raw.mobileSettings || {}) },
-    desktopSettings: { ...defaults.desktopSettings!, ...(raw.desktopSettings || {}) },
+    mobileSettings: { ...defaults.mobileSettings!, ...asObject(raw.mobileSettings) },
+    desktopSettings: { ...defaults.desktopSettings!, ...asObject(raw.desktopSettings) },
     gamification: {
       ...defaults.gamification,
-      ...(raw.gamification || {}),
+      ...rawGame,
+      achievementsEarned: Array.isArray(rawGame.achievementsEarned)
+        ? rawGame.achievementsEarned.filter((x): x is string => typeof x === 'string')
+        : defaults.gamification.achievementsEarned,
+      ownedItems: Array.isArray(rawGame.ownedItems)
+        ? rawGame.ownedItems.filter((x): x is string => typeof x === 'string')
+        : defaults.gamification.ownedItems,
+      streakFreezeUsedDates: Array.isArray(rawGame.streakFreezeUsedDates)
+        ? rawGame.streakFreezeUsedDates.filter((x): x is string => typeof x === 'string')
+        : defaults.gamification.streakFreezeUsedDates,
       companion: {
         ...defaults.gamification.companion,
-        ...(raw.gamification?.companion || {}),
+        ...asObject(rawGame.companion),
       },
     },
-    sectionUpdatedAt: raw.sectionUpdatedAt ? { ...raw.sectionUpdatedAt } : undefined,
+    sectionUpdatedAt: isPlainObject(raw.sectionUpdatedAt)
+      ? { ...(raw.sectionUpdatedAt as SettingsSectionTimestamps) }
+      : undefined,
   };
 }
 
@@ -238,18 +269,18 @@ export function stampSettingsDomains(
 
   const changed = detectChangedSettingsDomains(normPrev, normNext);
   for (const domain of changed) {
-    timestamps[domain] = now;
+    timestamps[domain] = Math.max(now, (timestamps[domain] ?? 0) + 1);
   }
   if (forcedDomains) {
     for (const domain of forcedDomains) {
-      timestamps[domain] = now;
+      timestamps[domain] = Math.max(now, (timestamps[domain] ?? 0) + 1);
     }
   }
 
   return {
     ...normNext,
     sectionUpdatedAt: timestamps,
-    updatedAt: now,
+    updatedAt: Math.max(now, normPrev.updatedAt || 0),
   };
 }
 
@@ -264,7 +295,9 @@ function getDomainTimestamp(settings: UserSettings, domain: SettingsDomain): num
 }
 
 function mergeStringSet(a?: string[], b?: string[]): string[] {
-  return Array.from(new Set([...(a || []), ...(b || [])]));
+  const listA = Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string') : [];
+  const listB = Array.isArray(b) ? b.filter((x): x is string => typeof x === 'string') : [];
+  return Array.from(new Set([...listA, ...listB]));
 }
 
 function mergeGamificationAdditive(
@@ -314,7 +347,9 @@ function mergePomodoroHistory(
   incHistory?: PomodoroDayLog[]
 ): PomodoroDayLog[] {
   const byDate = new Map<string, PomodoroDayLog>();
-  for (const item of [...(baseHistory || []), ...(incHistory || [])]) {
+  const listBase = Array.isArray(baseHistory) ? baseHistory : [];
+  const listInc = Array.isArray(incHistory) ? incHistory : [];
+  for (const item of [...listBase, ...listInc]) {
     if (!item?.date) continue;
     const prev = byDate.get(item.date);
     if (!prev) {

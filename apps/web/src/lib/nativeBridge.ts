@@ -376,24 +376,32 @@ export async function sendTestNotification(): Promise<{ ok: boolean; message: st
   };
 }
 
+function safeDecodeShareSegment(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 export function extractShareCodeFromUrlString(rawUrl: string): string | null {
   if (!rawUrl) return null;
   try {
     const parsed = new URL(rawUrl);
     const m = /\/share\/([^/?#]+)/i.exec(parsed.pathname);
-    if (m?.[1]) return decodeURIComponent(m[1]);
+    if (m?.[1]) return safeDecodeShareSegment(m[1]);
     if (
       (parsed.protocol === 'kortex:' || parsed.protocol === 'omusubi:') &&
       parsed.hostname === 'share'
     ) {
       const seg = parsed.pathname.replace(/^\/+/, '').split('/')[0];
-      if (seg) return decodeURIComponent(seg);
+      if (seg) return safeDecodeShareSegment(seg);
     }
     const q = parsed.searchParams.get('share');
     if (q) return q.trim();
   } catch {
     const m = /share\/([^/?#]+)/i.exec(rawUrl);
-    if (m?.[1]) return decodeURIComponent(m[1]);
+    if (m?.[1]) return safeDecodeShareSegment(m[1]);
   }
   return null;
 }

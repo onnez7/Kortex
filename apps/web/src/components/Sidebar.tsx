@@ -1951,7 +1951,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   type="button"
                   onClick={() => {
                     setDeckMenu(null);
-                    void downloadApkgExportApi(node.deck.id);
+                    void downloadApkgExportApi(node.deck.id).catch((err) => {
+                      console.error('[Sidebar] Export .apkg failed:', err);
+                    });
                   }}
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--highlight-bg)] text-left cursor-pointer"
                 >

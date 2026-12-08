@@ -745,9 +745,9 @@ export async function registerSocialRoutes(
       },
       sectionUpdatedAt: {
         ...(currSettings.sectionUpdatedAt || {}),
-        profile: now,
+        profile: Math.max(now, (currSettings.sectionUpdatedAt?.profile ?? 0) + 1),
       },
-      updatedAt: now,
+      updatedAt: Math.max(now, currSettings.updatedAt || 0),
     };
     db.saveSettings(user.sub, nextSettings);
 

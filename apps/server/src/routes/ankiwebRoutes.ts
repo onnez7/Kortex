@@ -145,6 +145,27 @@ function invokeAnkiWebWorker(
       // Prevent unhandled EPIPE crash if worker exits early
     });
 
+    const resultMarker = '__ANKIWEB_JSON__:';
+    let lastResultJson: string | null = null;
+    const MAX_LINE_BUF = 512 * 1024;
+
+    const processLine = (rawLine: string) => {
+      const resIdx = rawLine.indexOf(resultMarker);
+      if (resIdx !== -1) {
+        const candidate = rawLine.slice(resIdx + resultMarker.length).trim();
+        if (candidate) lastResultJson = candidate;
+      }
+      const progIdx = rawLine.indexOf(progressMarker);
+      if (progIdx !== -1 && options.onProgress) {
+        try {
+          const parsed = JSON.parse(rawLine.slice(progIdx + progressMarker.length).trim()) as WorkerProgress;
+          if (parsed.phase) options.onProgress(parsed);
+        } catch {
+          // Ignore malformed progress line
+        }
+      }
+    };
+
     child.stdout.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf8');
       if (stdout.length < MAX_WORKER_OUTPUT_BYTES) {
@@ -153,16 +174,11 @@ function invokeAnkiWebWorker(
       lineBuf += text;
       const lines = lineBuf.split('\n');
       lineBuf = lines.pop() ?? '';
+      if (lineBuf.length > MAX_LINE_BUF) {
+        lineBuf = lineBuf.slice(-MAX_LINE_BUF);
+      }
       for (const rawLine of lines) {
-        const idx = rawLine.indexOf(progressMarker);
-        if (idx !== -1 && options.onProgress) {
-          try {
-            const parsed = JSON.parse(rawLine.slice(idx + progressMarker.length).trim()) as WorkerProgress;
-            if (parsed.phase) options.onProgress(parsed);
-          } catch {
-            // Ignore malformed progress line
-          }
-        }
+        processLine(rawLine);
       }
     });
     child.stderr.on('data', (chunk: Buffer) => {
@@ -179,10 +195,20 @@ function invokeAnkiWebWorker(
     });
     child.on('close', () => {
       clearTimeout(killTimer);
-      const marker = '__ANKIWEB_JSON__:';
-      const idx = stdout.lastIndexOf(marker);
+      if (lineBuf.trim()) {
+        processLine(lineBuf);
+      }
+      if (lastResultJson) {
+        try {
+          resolve(JSON.parse(lastResultJson) as WorkerResponse);
+          return;
+        } catch {
+          // Fall through
+        }
+      }
+      const idx = stdout.lastIndexOf(resultMarker);
       if (idx !== -1) {
-        const jsonLine = stdout.slice(idx + marker.length).trim().split('\n')[0];
+        const jsonLine = stdout.slice(idx + resultMarker.length).trim().split('\n')[0];
         try {
           resolve(JSON.parse(jsonLine) as WorkerResponse);
           return;

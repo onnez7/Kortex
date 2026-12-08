@@ -123,7 +123,7 @@ export class OmusubiDatabase {
         .map((s) => s.trim().toLowerCase())
         .filter(Boolean);
       const updateStmt = this.db.prepare(
-        'UPDATE users SET is_admin = 1 WHERE lower(username) = ?'
+        "UPDATE users SET is_admin = 1 WHERE lower(username) = ? AND learnhouse_id = ''"
       );
       for (const name of adminNames) {
         updateStmt.run(name);
@@ -131,6 +131,17 @@ export class OmusubiDatabase {
       this.db
         .prepare('INSERT INTO app_migrations (key, applied_at) VALUES (?, ?)')
         .run('migrate_admin_role_v1', now);
+    }
+
+    const backfilledCreatedAt = this.db
+      .prepare('SELECT 1 FROM app_migrations WHERE key = ?')
+      .get('backfill_created_at_v1');
+    if (!backfilledCreatedAt) {
+      this.db.prepare('UPDATE notes SET created_at = updated_at WHERE created_at IS NULL').run();
+      this.db.prepare('UPDATE cards SET created_at = updated_at WHERE created_at IS NULL').run();
+      this.db
+        .prepare('INSERT INTO app_migrations (key, applied_at) VALUES (?, ?)')
+        .run('backfill_created_at_v1', now);
     }
   }
 
@@ -1061,44 +1072,25 @@ export class OmusubiDatabase {
   } {
     const stored = this.getMediaManifest(userId).map((m) => m.filename);
     const storedSet = new Set(stored);
-    const referenced = new Set<string>();
-
     const activeNotes = this.getNotes(userId).filter((n) => !n.deleted);
-    const soundRe = /\[sound:([^\]]+)\]/gi;
-    const imgRe = /<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi;
+    const notetypes = this.getNotetypes(userId);
+    const referenced = this.extractMediaFilenamesFromNotes(activeNotes, notetypes);
 
-    const safeDecode = (s: string): string => {
-      try {
-        return decodeURIComponent(s);
-      } catch {
-        return s;
-      }
-    };
-
-    for (const n of activeNotes) {
-      for (const f of n.fields) {
-        let m: RegExpExecArray | null;
-        const sRe = new RegExp(soundRe.source, 'gi');
-        while ((m = sRe.exec(f)) !== null) {
-          referenced.add(path.basename(safeDecode(m[1].trim())));
-        }
-        const iRe = new RegExp(imgRe.source, 'gi');
-        while ((m = iRe.exec(f)) !== null) {
-          const raw = m[1].trim();
-          if (!raw.startsWith('http') && !raw.startsWith('data:')) {
-            const clean = raw.split('?')[0];
-            referenced.add(path.basename(safeDecode(clean)));
-          }
-        }
-      }
+    const referencedNormalized = new Set<string>(referenced);
+    for (const ref of referenced) {
+      const sanitized = sanitizeMediaFilename(ref);
+      if (sanitized) referencedNormalized.add(sanitized);
     }
 
     const settingsRaw = JSON.stringify(this.getSettings(userId));
     const unusedFiles = stored.filter(
-      (file) => !referenced.has(file) && !settingsRaw.includes(encodeURIComponent(file)) && !settingsRaw.includes(file)
+      (file) =>
+        !referencedNormalized.has(file) &&
+        !settingsRaw.includes(encodeURIComponent(file)) &&
+        !settingsRaw.includes(file)
     );
     const missingFiles = Array.from(referenced).filter(
-      (file) => !storedSet.has(file) && !file.startsWith('assets/')
+      (file) => !storedSet.has(file) && !storedSet.has(sanitizeMediaFilename(file))
     );
 
     return {
@@ -1110,35 +1102,54 @@ export class OmusubiDatabase {
 
   public deleteUnusedMedia(userId: string, filenames: string[]): number {
     if (!Array.isArray(filenames) || filenames.length === 0) return 0;
+    // Never delete live referenced media even if the client submits an arbitrary filename list
+    const allowedUnused = new Set(this.checkMedia(userId).unusedFiles);
+    if (allowedUnused.size === 0) return 0;
+
     let removed = 0;
     const userDir = path.resolve(this.paths.mediaDir, userId);
-    for (const raw of filenames) {
-      if (typeof raw !== 'string') continue;
-      const safe = sanitizeMediaFilename(raw);
-      if (!safe) continue;
-      const fp = path.resolve(userDir, safe);
-      if (!fp.startsWith(userDir + path.sep)) continue;
-      if (fs.existsSync(fp) && fs.statSync(fp).isFile()) {
-        fs.rmSync(fp, { force: true });
+    const delStmt = this.db.prepare('DELETE FROM media_files WHERE user_id = ? AND filename = ?');
+    this.transaction(() => {
+      for (const raw of filenames) {
+        if (typeof raw !== 'string') continue;
+        const safe = sanitizeMediaFilename(raw);
+        if (!safe || !allowedUnused.has(safe)) continue;
+        allowedUnused.delete(safe);
+        const fp = path.resolve(userDir, safe);
+        if (!fp.startsWith(userDir + path.sep)) continue;
+        let removedFile = false;
+        if (fs.existsSync(fp) && fs.lstatSync(fp).isFile()) {
+          fs.rmSync(fp, { force: true });
+          removedFile = true;
+        }
+        const info = delStmt.run(userId, safe);
+        if (removedFile || Number(info.changes) > 0) {
+          removed += 1;
+        }
       }
-      this.db
-        .prepare('DELETE FROM media_files WHERE user_id = ? AND filename = ?')
-        .run(userId, safe);
-      removed += 1;
-    }
+    });
     return removed;
   }
 
-  public checkDatabaseIntegrity(userId: string): {
+  public checkDatabaseIntegrity(
+    userId: string,
+    opts: { runPragmaCheck?: boolean } = {}
+  ): {
     integrityOk: boolean;
+    pragmaChecked: boolean;
     orphanedCardsCleaned: number;
     activeNotes: number;
     activeCards: number;
   } {
-    const checkRow = this.db.prepare('PRAGMA integrity_check').get() as {
-      integrity_check?: string;
-    };
-    const integrityOk = checkRow?.integrity_check === 'ok';
+    let integrityOk = true;
+    let pragmaChecked = false;
+    if (opts.runPragmaCheck) {
+      const checkRow = this.db.prepare('PRAGMA integrity_check').get() as {
+        integrity_check?: string;
+      };
+      integrityOk = checkRow?.integrity_check === 'ok';
+      pragmaChecked = true;
+    }
 
     const notes = this.getNotes(userId);
     const validNoteIds = new Set(notes.filter((n) => !n.deleted).map((n) => n.id));
@@ -1157,6 +1168,7 @@ export class OmusubiDatabase {
 
     return {
       integrityOk,
+      pragmaChecked,
       orphanedCardsCleaned,
       activeNotes: validNoteIds.size,
       activeCards: cards.filter((c) => !c.deleted && validNoteIds.has(c.noteId)).length,
@@ -1284,16 +1296,33 @@ export class OmusubiDatabase {
 
   // ---------- Deck Sharing ----------
 
-  private extractMediaFilenamesFromNotes(notesList: Note[]): Set<string> {
+  private extractMediaFilenamesFromNotes(
+    notesList: Note[],
+    notetypesList?: Notetype[]
+  ): Set<string> {
     const referenced = new Set<string>();
     const soundRe = /\[sound:([^\]]+)\]/gi;
     const srcRe = /<(?:img|audio|source|video)\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi;
+    const bareImageRe = /^[^<>:"\\|?*\r\n]+\.(?:png|jpe?g|gif|webp|avif|svg|bmp)$/i;
+    const ioNotetypeIds = new Set(
+      (notetypesList || []).filter((nt) => nt.kind === 'image_occlusion').map((nt) => nt.id)
+    );
     const pushRaw = (raw: string) => {
       const trimmed = raw.trim();
-      if (!trimmed || trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:')) {
+      if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
         return;
       }
-      const clean = trimmed.split('?')[0].split('#')[0];
+      let target = trimmed;
+      if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+        const marker = '/api/media/';
+        const idx = trimmed.indexOf(marker);
+        if (idx < 0) return;
+        target = trimmed.slice(idx + marker.length);
+      }
+      const clean = target.split('?')[0].split('#')[0];
+      if (clean.startsWith('assets/') || clean.startsWith('/assets/')) {
+        return;
+      }
       let decoded = clean;
       try {
         decoded = decodeURIComponent(clean);
@@ -1301,11 +1330,18 @@ export class OmusubiDatabase {
         // Keep raw if malformed percent-encoding
       }
       const base = path.basename(decoded);
-      if (base && !base.startsWith('assets')) {
+      if (base && base !== '.' && base !== '..') {
         referenced.add(base);
       }
     };
     for (const n of notesList) {
+      const isIo = ioNotetypeIds.has(n.notetypeId);
+      const firstField = (n.fields[0] || '').trim();
+      if (firstField && (isIo || (!firstField.includes('<') && bareImageRe.test(firstField)))) {
+        if (!firstField.includes('<')) {
+          pushRaw(firstField);
+        }
+      }
       for (const f of n.fields) {
         let m: RegExpExecArray | null;
         const sRe = new RegExp(soundRe.source, 'gi');
@@ -1450,7 +1486,7 @@ export class OmusubiDatabase {
     const description = (input.description ?? '').trim() || deck.description || '';
     const defaultParentPrefix = (input.defaultParentPrefix ?? '').trim().replace(/^:+|:+$/g, '');
     const includeSubdecks = input.includeSubdecks ?? true;
-    const isPublic = input.isPublic ?? true;
+    const isPublic = input.isPublic ?? (existing ? Boolean(existing.is_public) : true);
 
     if (existing) {
       const code = String(existing.code);

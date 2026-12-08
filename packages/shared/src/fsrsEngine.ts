@@ -145,7 +145,9 @@ export function formatIntervalHuman(deltaMs: number, language: AppLanguage = 'pt
 function createScheduler(desiredRetention = 0.9, customWeights?: number[], enableFuzz = false) {
   const safeRetention = Math.max(0.7, Math.min(0.97, desiredRetention || 0.9));
   const validWeights =
-    Array.isArray(customWeights) && (customWeights.length === 19 || customWeights.length === 21)
+    Array.isArray(customWeights) &&
+    (customWeights.length === 19 || customWeights.length === 21) &&
+    customWeights.every((n) => typeof n === 'number' && Number.isFinite(n))
       ? customWeights
       : undefined;
   const params = generatorParameters({
@@ -286,7 +288,8 @@ function computeStepOutcomeFromRecordLog(
     }
 
     const steps = learnSteps;
-    const curIdx = card.state === 0 ? 0 : Math.min(card.stepIndex ?? 0, steps.length - 1);
+    const curIdx =
+      card.state === 0 ? 0 : Math.min(Math.max(0, card.stepIndex ?? 0), steps.length - 1);
 
     if (rating === 1) {
       return {
@@ -405,7 +408,7 @@ function computeStepOutcomeFromRecordLog(
     }
 
     const steps = relearnSteps;
-    const curIdx = Math.min(card.stepIndex ?? 0, steps.length - 1);
+    const curIdx = Math.min(Math.max(0, card.stepIndex ?? 0), steps.length - 1);
 
     if (rating === 1) {
       return {

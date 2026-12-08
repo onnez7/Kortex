@@ -33,6 +33,17 @@ if (!xml.includes('android:allowBackup="false"')) {
   }
 }
 
+if (!xml.includes('android:usesCleartextTraffic=')) {
+  const next = xml.replace(
+    /<application\b/,
+    '<application\n        android:usesCleartextTraffic="false"'
+  );
+  if (next !== xml) {
+    xml = next;
+    xmlChanged = true;
+  }
+}
+
 const intentFilters = [
   {
     marker: 'android:host="anki.orizn.digital"',
@@ -156,7 +167,7 @@ if (fs.existsSync(appBuildGradlePath) && fs.existsSync(mobilePkgPath)) {
     const pkg = JSON.parse(fs.readFileSync(mobilePkgPath, 'utf-8'));
     const versionStr = String(pkg.version || '1.0.0').trim();
     const parts = versionStr.split('.').map((n) => Number.parseInt(n, 10) || 0);
-    const computedCode = (parts[0] || 1) * 10000 + (parts[1] || 0) * 100 + (parts[2] || 0);
+    const computedCode = (parts[0] ?? 0) * 10000 + (parts[1] ?? 0) * 100 + (parts[2] ?? 0);
     const envCode = Number.parseInt(process.env.ANDROID_VERSION_CODE || '', 10);
     const targetCode = Number.isFinite(envCode) && envCode > 0 ? envCode : Math.max(2, computedCode);
 
@@ -173,5 +184,47 @@ if (fs.existsSync(appBuildGradlePath) && fs.existsSync(mobilePkgPath)) {
     }
   } catch {
     // Non-fatal
+  }
+}
+
+// 4. Copy official Kortex launcher icons & splash PNGs over stock Capacitor placeholders
+const repoRoot = path.resolve(mobileRoot, '..', '..');
+const resDir = path.join(androidRoot, 'app', 'src', 'main', 'res');
+const icon512 = path.join(repoRoot, 'apps', 'web', 'public', 'pwa-512x512.png');
+const icon192 = path.join(repoRoot, 'apps', 'web', 'public', 'pwa-192x192.png');
+const icon128 = path.join(repoRoot, 'apps', 'desktop', 'assets', '128x128.png');
+if (fs.existsSync(resDir) && fs.existsSync(icon512)) {
+  const mipmapSources = {
+    'mipmap-mdpi': fs.existsSync(icon128) ? icon128 : icon512,
+    'mipmap-hdpi': fs.existsSync(icon128) ? icon128 : icon512,
+    'mipmap-xhdpi': fs.existsSync(icon192) ? icon192 : icon512,
+    'mipmap-xxhdpi': icon512,
+    'mipmap-xxxhdpi': icon512,
+  };
+  let copiedIcons = 0;
+  for (const [dirName, srcPath] of Object.entries(mipmapSources)) {
+    const dir = path.join(resDir, dirName);
+    if (!fs.existsSync(dir)) continue;
+    for (const targetName of ['ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png']) {
+      const dst = path.join(dir, targetName);
+      if (fs.existsSync(dst)) {
+        fs.copyFileSync(srcPath, dst);
+        copiedIcons += 1;
+      }
+    }
+  }
+  let copiedSplash = 0;
+  for (const entry of fs.readdirSync(resDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.startsWith('drawable')) continue;
+    const splashDst = path.join(resDir, entry.name, 'splash.png');
+    if (fs.existsSync(splashDst)) {
+      fs.copyFileSync(icon512, splashDst);
+      copiedSplash += 1;
+    }
+  }
+  if (copiedIcons > 0 || copiedSplash > 0) {
+    console.log(
+      `[configure-android] Installed Kortex branding assets (${copiedIcons} icons, ${copiedSplash} splash PNGs).`
+    );
   }
 }

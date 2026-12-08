@@ -66,6 +66,7 @@ export async function registerShareRoutes(
       parentDeckId?: string;
       defaultParentPrefix?: string;
       includeSubdecks?: boolean;
+      isPublic?: boolean;
     };
   }>('/api/shares/bulk-subdecks', async (req, reply) => {
     const user = requireAuth(req, reply);
@@ -98,6 +99,7 @@ export async function registerShareRoutes(
           description: child.description || '',
           defaultParentPrefix: parentDefault,
           includeSubdecks: body.includeSubdecks ?? true,
+          ...(typeof body.isPublic === 'boolean' ? { isPublic: body.isPublic } : {}),
         })
       )
       .filter((s): s is NonNullable<typeof s> => Boolean(s));

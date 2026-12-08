@@ -6,10 +6,12 @@ import {
   clearAuthSession,
   getApkgExportUrl,
   isNativeAppShell,
+  resolveMediaUrl,
   setAuthSession,
 } from '../lib/apiClient.js';
 import { extractShareCodeFromUrlString, getAppPlatform } from '../lib/nativeBridge.js';
 import {
+  cacheMediaFilesOffline,
   clearOfflineMediaCache,
   extractDeckMediaFilenames,
   hydrateContainerOfflineMedia,
@@ -387,6 +389,85 @@ describe('Kortex Web Core (XSS Sanitization, Native Bridge & Offline IndexedDB)'
       (window as unknown as { caches?: unknown }).caches = origCaches;
       URL.createObjectURL = origCreateObjectURL;
       URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
+
+  it('blocks multi-pass CSS/style sanitizer bypasses, protocol-relative token leaks, and post-logout media cache writes', async () => {
+    const bypassCss = [
+      '@im@import x;port "https://evil.test/a.css";',
+      '@font-face { font-family: X; src: url("https://evil.test/f.woff2"); }',
+      'a { background: url(//*a*/*b*/ "https://evil.test/p.png"); }',
+      'b { background: url(\\2f*x*\\2f "https://evil.test/q.png"); }',
+      'c { background: url("ht\\9 tps://evil.test/t.png"); }',
+      'd { background: src("https://evil.test/s.png"); }',
+      'e { background: url("/api/media/safe_card.png"); }',
+      '</styexpression()le><script>alert(1)</script>',
+    ].join('\n');
+    const cleanCss = sanitizeCardCss(bypassCss);
+    expect(cleanCss).not.toContain('@import');
+    expect(cleanCss).not.toContain('@font-face');
+    expect(cleanCss).not.toContain('</style>');
+    expect(cleanCss).not.toContain('evil.test');
+    expect(cleanCss).toContain('url("/api/media/safe_card.png")');
+
+    const sneakyHtml =
+      '<div style="//*a*/*b*/position: fixed; position: //*a*/*b*/fixed; inset-inline-start: 0; color: #22c55e">ok</div>';
+    const cleanHtml = sanitizeCardHtml(sneakyHtml);
+    expect(cleanHtml).not.toContain('position');
+    expect(cleanHtml).not.toContain('inset-inline');
+    expect(cleanHtml).toContain('color: #22c55e');
+
+    // resolveMediaUrl must NEVER attach ?token= to protocol-relative URLs
+    const w = window as unknown as { kortexDesktop?: { isElectron: true } };
+    setAuthSession('secret_jwt_456', 'tester');
+    w.kortexDesktop = { isElectron: true };
+    try {
+      expect(resolveMediaUrl('//evil.test/steal.png')).toBe('');
+      expect(resolveMediaUrl('/\\evil.test/steal.png')).toBe('');
+      expect(resolveMediaUrl('card.png#frag')).toContain('token=secret_jwt_456#frag');
+    } finally {
+      delete w.kortexDesktop;
+      clearAuthSession();
+    }
+
+    // extractShareCodeFromUrlString must not throw URIError on malformed percent encoding
+    expect(extractShareCodeFromUrlString('kortex://share/%E0%A4%A')).toBe('%E0%A4%A');
+
+    // cacheMediaFilesOffline must abort and NOT call cache.put after clearOfflineMediaCache()
+    const putKeys: string[] = [];
+    const origCaches = (window as unknown as { caches?: unknown }).caches;
+    const origFetch = globalThis.fetch;
+    (window as unknown as { caches?: unknown }).caches = {
+      open: async () => ({
+        match: async () => undefined,
+        keys: async () => [],
+        put: async (k: string) => {
+          putKeys.push(k);
+        },
+        delete: async () => true,
+      }),
+      delete: async () => true,
+    };
+    let resolveMediaFetch!: (res: Response) => void;
+    globalThis.fetch = (() =>
+      new Promise<Response>((resolve) => {
+        resolveMediaFetch = resolve;
+      })) as typeof fetch;
+
+    setAuthSession('jwt_user_a', 'user_a');
+    try {
+      const dlPromise = cacheMediaFilesOffline(['private_a.png']);
+      await new Promise((r) => setTimeout(r, 15));
+      await clearOfflineMediaCache();
+      clearAuthSession();
+      resolveMediaFetch(new Response(new Blob(['secret'], { type: 'image/png' }), { status: 200 }));
+      const outcome = await dlPromise;
+      expect(outcome.ok).toBe(false);
+      expect(putKeys).toEqual([]);
+    } finally {
+      clearAuthSession();
+      globalThis.fetch = origFetch;
+      (window as unknown as { caches?: unknown }).caches = origCaches;
     }
   });
 });

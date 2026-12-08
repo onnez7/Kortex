@@ -166,6 +166,10 @@ export function computeTypingDiffSegments(
   return out;
 }
 
+function getOwnField(fieldMap: Record<string, string>, key: string): string | undefined {
+  return Object.prototype.hasOwnProperty.call(fieldMap, key) ? fieldMap[key] : undefined;
+}
+
 function processConditionals(template: string, fieldMap: Record<string, string>): string {
   let output = template;
   // Support nested conditionals up to depth 5
@@ -173,12 +177,12 @@ function processConditionals(template: string, fieldMap: Record<string, string>)
     const prev = output;
     output = output.replace(/\{\{#([^}]+)\}\}([\s\S]*?)\{\{\/\1\}\}/g, (_m, rawName, inner) => {
       const key = String(rawName).trim();
-      const val = fieldMap[key] ?? '';
+      const val = getOwnField(fieldMap, key) ?? '';
       return stripHtmlForCheck(val).length > 0 || /<img\b/i.test(val) ? inner : '';
     });
     output = output.replace(/\{\{\^([^}]+)\}\}([\s\S]*?)\{\{\/\1\}\}/g, (_m, rawName, inner) => {
       const key = String(rawName).trim();
-      const val = fieldMap[key] ?? '';
+      const val = getOwnField(fieldMap, key) ?? '';
       return stripHtmlForCheck(val).length === 0 && !/<img\b/i.test(val) ? inner : '';
     });
     if (output === prev) break;
@@ -339,6 +343,15 @@ function rewriteMediaReferences(
     }
   );
 
+  // When running inside cross-origin native shells (`normalizedBase` has an https?:// origin),
+  // rewrite leading `/api/media/...` image URLs so they resolve against the remote server instead of local origin.
+  if (/^https?:\/\//i.test(normalizedBase)) {
+    rewritten = rewritten.replace(
+      /(<img\b[^>]*?\bsrc\s*=\s*["'])\/api\/media\/([^"']+)(["'])/gi,
+      (_m, prefix, rawPath, suffix) => `${prefix}${escapeHtmlAttr(`${normalizedBase}/${rawPath}`)}${suffix}`
+    );
+  }
+
   return { html: rewritten, audioFiles };
 }
 
@@ -375,7 +388,8 @@ export function renderCardContent(params: {
           qfmt: '{{cloze:Texto}}',
           afmt: '{{cloze:Texto}}<br>{{Extra}}',
         }
-      : notetype.templates[cardOrd] ||
+      : notetype.templates.find((t) => t.ord === cardOrd) ||
+        notetype.templates[cardOrd] ||
         notetype.templates[0] || {
           ord: 0,
           name: 'Card 1',
@@ -383,25 +397,25 @@ export function renderCardContent(params: {
           afmt: `{{FrontSide}}<hr id="answer">{{${notetype.fields[1]?.name || 'Back'}}}`,
         };
 
-  const fieldMap: Record<string, string> = {
-    Tags: tags.join(' '),
-    Type: notetype.kind,
-    Deck: deckName,
-    Subdeck: subdeck,
-    Card: template.name,
-  };
+  const fieldMap: Record<string, string> = Object.create(null);
+  fieldMap.Tags = tags.join(' ');
+  fieldMap.Type = notetype.kind;
+  fieldMap.Deck = deckName;
+  fieldMap.Subdeck = subdeck;
+  fieldMap.Card = template.name;
   notetype.fields.forEach((f: NoteFieldDef, idx: number) => {
     fieldMap[f.name] = fields[f.ord ?? idx] ?? '';
   });
 
   let typingExpectedAnswer: string | null = null;
   const targetClozeNum = cardOrd + 1;
+  const frontSideSentinel = '\uE000KORTEX_FRONTSIDE_SENTINEL\uE001';
 
   const expandTokens = (rawTpl: string, isBack: boolean, frontHtmlRendered = ''): string => {
     let html = processConditionals(rawTpl, fieldMap);
     if (isBack) {
-      // Callback avoids `$&` / `$$` special replacement sequences in frontHtmlRendered
-      html = html.replace(/\{\{FrontSide\}\}/gi, () => frontHtmlRendered);
+      // Substitute sentinel BEFORE token expansion so literal `{{...}}` inside FrontSide is never double-expanded
+      html = html.replace(/\{\{FrontSide\}\}/gi, frontSideSentinel);
     }
 
     html = html.replace(/\{\{([^#/}^][^}]*)\}\}/g, (_m, tokenRaw) => {
@@ -414,7 +428,7 @@ export function renderCardContent(params: {
           const headerPart = token.slice(3, colonPos).trim();
           const langCode = escapeHtmlAttr((headerPart.split(/\s+/)[0] || 'pt-BR').replace('_', '-'));
           const fld = token.slice(colonPos + 1).trim();
-          const textPlain = stripHtmlForCheck(fieldMap[fld] ?? '');
+          const textPlain = stripHtmlForCheck(getOwnField(fieldMap, fld) ?? '');
           if (!textPlain) return '';
           const escaped = escapeHtmlAttr(textPlain);
           return `<button type="button" class="kortex-tts-btn" data-tts-lang="${langCode}" data-tts-text="${escaped}" title="Ouvir pronúncia (${langCode})">${SPEAKER_SVG_ICON}</button>`;
@@ -424,7 +438,7 @@ export function renderCardContent(params: {
       const colonIdx = token.indexOf(':');
       const filter = colonIdx >= 0 ? token.slice(0, colonIdx).trim().toLowerCase() : '';
       const fieldName = colonIdx >= 0 ? token.slice(colonIdx + 1).trim() : token;
-      const rawValue = fieldMap[fieldName] ?? '';
+      const rawValue = getOwnField(fieldMap, fieldName) ?? '';
 
       if (filter === 'cloze') {
         return renderClozeField(rawValue, targetClozeNum, isBack);
@@ -458,14 +472,20 @@ export function renderCardContent(params: {
     html = html.replace(/\{\{tts\s+([^:}]+):([^}]+)\}\}/gi, (_m, rawLang, rawTarget) => {
       const langCode = escapeHtmlAttr((String(rawLang).trim().split(/\s+/)[0] || 'pt-BR').replace('_', '-'));
       const targetKey = String(rawTarget).trim();
+      const ownVal = getOwnField(fieldMap, targetKey);
       const resolvedText =
-        fieldMap[targetKey] !== undefined
-          ? stripHtmlForCheck(fieldMap[targetKey].replace(/\{\{tts[^}]+\}\}/gi, ''))
+        ownVal !== undefined
+          ? stripHtmlForCheck(ownVal.replace(/\{\{tts[^}]+\}\}/gi, ''))
           : stripHtmlForCheck(targetKey);
       if (!resolvedText) return '';
       const escaped = escapeHtmlAttr(resolvedText);
       return `<button type="button" class="kortex-tts-btn" data-tts-lang="${langCode}" data-tts-text="${escaped}" title="Ouvir pronúncia (${langCode})">${SPEAKER_SVG_ICON}</button>`;
     });
+
+    if (isBack && html.includes(frontSideSentinel)) {
+      // Callback avoids `$&` / `$$` special replacement sequences in frontHtmlRendered
+      html = html.split(frontSideSentinel).join(frontHtmlRendered);
+    }
 
     return html;
   };

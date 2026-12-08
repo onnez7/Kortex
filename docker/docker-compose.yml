@@ -5,6 +5,7 @@ services:
       dockerfile: docker/Dockerfile
     container_name: kortex-server
     restart: unless-stopped
+    init: true
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -22,7 +23,7 @@ services:
       - NODE_ENV=production
       - PORT=3080
       - KORTEX_DATA_DIR=/data
-      - KORTEX_TRUST_PROXY=${KORTEX_TRUST_PROXY:-true}
+      - KORTEX_TRUST_PROXY=${KORTEX_TRUST_PROXY:-1}
       - KORTEX_TRUST_CLOUDFLARE=${KORTEX_TRUST_CLOUDFLARE:-false}
       - KORTEX_ADMIN_USER=${KORTEX_ADMIN_USER:-admin}
       - KORTEX_ADMIN_USERS=${KORTEX_ADMIN_USERS:-admin}
@@ -48,6 +49,7 @@ services:
       dockerfile: docker/Dockerfile.backup
     container_name: kortex-backup
     restart: unless-stopped
+    stop_grace_period: 60s
     depends_on:
       kortex:
         condition: service_healthy
@@ -55,11 +57,13 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    pids_limit: 64
+    pids_limit: 128
     mem_limit: 512m
     environment:
       - TZ=${TZ:-America/Sao_Paulo}
+      - GOMAXPROCS=2
       - KORTEX_DATA_DIR=/data
+      - BACKUP_ON_STARTUP=${BACKUP_ON_STARTUP:-true}
       - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-14}
       - BACKUP_MIN_KEEP=${BACKUP_MIN_KEEP:-3}
       - BACKUP_INTERVAL_SECONDS=${BACKUP_INTERVAL_SECONDS:-86400}

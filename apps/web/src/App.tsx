@@ -141,6 +141,7 @@ import {
   getSharedDeckPublicApi,
   getStoredUsername,
   isPublicWebDeployment,
+  logoutAllDevicesApi,
   logoutApi,
   resolveMediaUrl,
 } from './lib/apiClient.js';
@@ -339,6 +340,20 @@ export const App: React.FC = () => {
           await clearLocalSessionData().catch(() => undefined);
           setIsAuthenticated(false);
           setUsername('');
+          setDecks([]);
+          setCards([]);
+          setNotes([]);
+          setRevlogs([]);
+          setHashiNotes([]);
+          setDirtyCount(0);
+          setUndoState(null);
+          setSelectedDeckId(null);
+          setStudyDeckId(undefined);
+          setVirtualStudyCardIds(null);
+          setForceClassicReviewer(false);
+          setActiveTab('dashboard');
+          setSettingsOpen(false);
+          await refreshFromLocal().catch(() => undefined);
           if (!isPublicWebDeployment()) setAuthOpen(true);
           return;
         }
@@ -351,7 +366,7 @@ export const App: React.FC = () => {
   );
 
   const handleLogout = useCallback(
-    async (opts?: { skipConfirm?: boolean }) => {
+    async (opts?: { skipConfirm?: boolean; allDevices?: boolean }) => {
       if (
         !opts?.skipConfirm &&
         !window.confirm(
@@ -369,13 +384,25 @@ export const App: React.FC = () => {
           // Allow offline logout even if sync is temporarily unreachable
         }
       }
-      await logoutApi();
+      if (opts?.allDevices) {
+        await logoutAllDevicesApi().catch(() => undefined);
+      } else {
+        await logoutApi().catch(() => undefined);
+      }
       await clearLocalSessionData();
       setIsAuthenticated(false);
       setUsername('');
+      setDecks([]);
+      setCards([]);
+      setNotes([]);
+      setRevlogs([]);
+      setHashiNotes([]);
+      setDirtyCount(0);
+      setUndoState(null);
       setSelectedDeckId(null);
       setStudyDeckId(undefined);
       setVirtualStudyCardIds(null);
+      setForceClassicReviewer(false);
       setActiveTab('dashboard');
       setSettingsOpen(false);
       setAuthOpen(false);
@@ -633,8 +660,10 @@ export const App: React.FC = () => {
       if (studyDeckId !== undefined || virtualStudyCardIds !== null) {
         setStudyDeckId(undefined);
         setVirtualStudyCardIds(null);
+        setUndoState(null);
         setForceClassicReviewer(false);
         void refreshFromLocal();
+        if (getAuthToken()) void handleSync(false);
         return true;
       }
       if (isMobileViewport && !settings.mobileSettings?.preferDesktopLayout && mobileBackHandlerRef.current?.()) {
@@ -714,6 +743,7 @@ export const App: React.FC = () => {
         notes,
         decks,
         notetypes,
+        revlogs,
       }).filter((c) => !c.deleted && !c.suspended && !c.buried);
 
       const sorted = [...matched];
@@ -734,7 +764,7 @@ export const App: React.FC = () => {
           sorted.sort((a, b) => a.due - b.due);
           break;
         case 'added_asc':
-          sorted.sort((a, b) => a.id.localeCompare(b.id));
+          sorted.sort((a, b) => (a.createdAt ?? a.updatedAt) - (b.createdAt ?? b.updatedAt));
           break;
         case 'oldest':
         default:
@@ -743,36 +773,30 @@ export const App: React.FC = () => {
       }
 
       const pickedIds = sorted.slice(0, Math.max(1, config.limit || 100)).map((c) => c.id);
+      setUndoState(null);
       setStudyDeckId(undefined);
       setVirtualStudyCardIds(pickedIds);
     },
-    [cards, notes, decks, notetypes]
+    [cards, notes, decks, notetypes, revlogs]
   );
 
   // Official Anki v3 Study Queue (overdue learning -> due/new -> lookahead learning fallback!)
   const studyQueueState = useMemo(() => {
     if (virtualStudyCardIds !== null) {
-      const idSet = new Set(virtualStudyCardIds);
-      const scopedCards = cards.filter((c) => idSet.has(c.id));
-      // Override per-deck daily caps to allow the full virtual session pool
-      const virtualDecks = decks.map((d) => ({
-        ...d,
-        newLimitPerDay: Math.max(d.newLimitPerDay || 25, virtualStudyCardIds.length),
-        reviewLimitPerDay: Math.max(d.reviewLimitPerDay || 200, virtualStudyCardIds.length),
-      }));
-      const virtualDeckConfigs = deckConfigs.map((c) => ({
-        ...c,
-        newPerDay: Math.max(c.newPerDay, virtualStudyCardIds.length),
-        reviewsPerDay: Math.max(c.reviewsPerDay, virtualStudyCardIds.length),
-      }));
+      const cardById = new Map(cards.map((c) => [c.id, c]));
+      // Preserve caller-picked sort order from launchVirtualStudySession
+      const scopedCards = virtualStudyCardIds
+        .map((id) => cardById.get(id))
+        .filter((c): c is Card => Boolean(c));
       return buildAnkiStudyQueue({
         cards: scopedCards,
         notes,
-        decks: virtualDecks,
-        deckConfigs: virtualDeckConfigs,
+        decks,
+        deckConfigs,
         revlogs,
         targetDeckId: null,
         rolloverHour: settings.gamification.dayRolloverHour ?? 4,
+        virtualSession: true,
       });
     }
 
@@ -938,6 +962,7 @@ export const App: React.FC = () => {
                 onExit={() => {
                   setStudyDeckId(undefined);
                   setVirtualStudyCardIds(null);
+                  setUndoState(null);
                   setForceClassicReviewer(false);
                   void refreshFromLocal();
                   if (getAuthToken()) void handleSync(false);
@@ -980,6 +1005,7 @@ export const App: React.FC = () => {
                 onExit={() => {
                   setStudyDeckId(undefined);
                   setVirtualStudyCardIds(null);
+                  setUndoState(null);
                   setForceClassicReviewer(false);
                   void refreshFromLocal();
                   if (getAuthToken()) void handleSync(false);
@@ -1290,7 +1316,7 @@ export const App: React.FC = () => {
                 </button>
               </div>
             )}
-            <PomodoroMobileTopBar />
+            {isMobileViewport && <PomodoroMobileTopBar />}
             <Suspense
               fallback={
                 <div className="p-8 text-center text-xs opacity-65">Carregando módulo...</div>
@@ -1307,7 +1333,11 @@ export const App: React.FC = () => {
                 settings={settings}
                 selectedDeckId={selectedDeckId}
                 onSelectDeck={setSelectedDeckId}
-                onStartStudy={(deckId) => setStudyDeckId(deckId ?? null)}
+                onStartStudy={(deckId) => {
+                  setUndoState(null);
+                  setVirtualStudyCardIds(null);
+                  setStudyDeckId(deckId ?? null);
+                }}
                 onOpenDeckOptions={(deck) => setDeckOptionsTarget(deck)}
                 onOpenShareDeck={(deck) => setShareDeckTarget(deck)}
                 onOpenCustomStudy={(deck) => setCustomStudyTarget(deck)}
@@ -1639,6 +1669,7 @@ export const App: React.FC = () => {
             cards={cards}
             revlogs={revlogs}
             deckConfigs={deckConfigs}
+            rolloverHour={settings.gamification.dayRolloverHour ?? 4}
             onSavePreset={async (preset, assignDeckId) => {
               await upsertLocalDeckConfig(preset);
               if (assignDeckId) {
@@ -1700,7 +1731,11 @@ export const App: React.FC = () => {
               await refreshFromLocal();
               return created;
             }}
-            onStartStudy={(id) => setStudyDeckId(id)}
+            onStartStudy={(id) => {
+              setUndoState(null);
+              setVirtualStudyCardIds(null);
+              setStudyDeckId(id);
+            }}
           />
         )}
 
@@ -1741,7 +1776,11 @@ export const App: React.FC = () => {
             isOpen={cmdPaletteOpen}
             onClose={() => setCmdPaletteOpen(false)}
             decks={decks}
-            onStartStudy={(id) => setStudyDeckId(id ?? null)}
+            onStartStudy={(id) => {
+              setUndoState(null);
+              setVirtualStudyCardIds(null);
+              setStudyDeckId(id ?? null);
+            }}
             onSelectDeckOverview={(id) => {
               setActiveTab('dashboard');
               setSelectedDeckId(id);
@@ -1875,6 +1914,7 @@ export const App: React.FC = () => {
           await handleSync(true);
         }}
         onDisconnected={() => void handleLogout({ skipConfirm: true })}
+        onLogoutAllDevices={() => handleLogout({ skipConfirm: true, allDevices: true })}
       />
 
       <DeleteDeckConfirmModal

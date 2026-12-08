@@ -96,6 +96,20 @@ export const ApkgModal: React.FC<ApkgModalProps> = ({
   const [result, setResult] = useState<ApkgImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [exportDeckId, setExportDeckId] = useState<string>('');
+  const [exportingFormat, setExportingFormat] = useState<'apkg' | 'colpkg' | null>(null);
+
+  const handleExportDownload = async (deckId: string | undefined, format: 'apkg' | 'colpkg') => {
+    if (exportingFormat) return;
+    setExportingFormat(format);
+    setError(null);
+    try {
+      await downloadApkgExportApi(deckId, format);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Falha ao exportar pacote.');
+    } finally {
+      setExportingFormat(null);
+    }
+  };
 
   // CSV state
   const [csvRaw, setCsvRaw] = useState('');
@@ -364,20 +378,22 @@ export const ApkgModal: React.FC<ApkgModalProps> = ({
                   </select>
                   <button
                     type="button"
-                    onClick={() => void downloadApkgExportApi(exportDeckId || undefined, 'apkg')}
-                    className="onigiri-btn-primary px-4 py-2 rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                    disabled={exportingFormat !== null}
+                    onClick={() => void handleExportDownload(exportDeckId || undefined, 'apkg')}
+                    className="onigiri-btn-primary px-4 py-2 rounded-xl inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>Exportar .apkg</span>
+                    <span>{exportingFormat === 'apkg' ? 'Exportando...' : 'Exportar .apkg'}</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => void downloadApkgExportApi(undefined, 'colpkg')}
-                    className="px-3.5 py-2 rounded-xl border hover:bg-[var(--highlight-bg)] inline-flex items-center gap-1.5 cursor-pointer"
+                    disabled={exportingFormat !== null}
+                    onClick={() => void handleExportDownload(undefined, 'colpkg')}
+                    className="px-3.5 py-2 rounded-xl border hover:bg-[var(--highlight-bg)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                     style={{ borderColor: 'var(--border)' }}
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>Backup .colpkg</span>
+                    <span>{exportingFormat === 'colpkg' ? 'Exportando...' : 'Backup .colpkg'}</span>
                   </button>
                 </div>
               </div>

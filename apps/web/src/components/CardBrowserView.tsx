@@ -58,6 +58,7 @@ import {
   type ReviewLogEntry,
 } from '@kortex/shared';
 import { getMediaBaseUrl, resolveMediaUrl } from '../lib/apiClient.js';
+import { hydrateContainerOfflineMedia } from '../lib/offlineMediaCache.js';
 import { sanitizeCardHtml } from '../lib/sanitizeHtml.js';
 import {
   clampMenuPosition,
@@ -267,6 +268,7 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
   const cardMenuRef = useRef<HTMLDivElement | null>(null);
   const sidebarMenuRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const previewContainerRef = useRef<HTMLDivElement | null>(null);
   const tableScrollRef = useRef<HTMLDivElement | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(560);
@@ -424,6 +426,11 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
       }),
     };
   }, [previewOpen, activeCard, noteById, ntById, deckById]);
+
+  useEffect(() => {
+    if (!activePreview) return undefined;
+    return hydrateContainerOfflineMedia(previewContainerRef.current);
+  }, [activePreview?.rendered.questionHtml, activePreview?.rendered.answerHtml]);
 
   const openMoveDeckDialog = (cardIds: string[]) => {
     if (cardIds.length === 0) return;
@@ -1678,7 +1685,7 @@ export const CardBrowserView: React.FC<CardBrowserViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div ref={previewContainerRef} className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div
                   className="p-3 rounded-xl border space-y-2"
                   style={{ borderColor: 'var(--surface-divider)', background: 'var(--surface-subtle)' }}

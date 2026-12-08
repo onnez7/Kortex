@@ -264,6 +264,7 @@ export const MobileReviewer: React.FC<MobileReviewerProps> = ({
   }, []);
 
   const stopAudio = useCallback(() => {
+    audioRequestSeqRef.current += 1;
     if (audioElRef.current) {
       audioElRef.current.pause();
       audioElRef.current.src = '';
@@ -352,10 +353,10 @@ export const MobileReviewer: React.FC<MobileReviewerProps> = ({
   }, [currentNote, rendered.audioFilesFront, rendered.audioFilesBack]);
 
   const playCardAudio = useCallback(
-    async (side: 'front' | 'back') => {
+    async (side: 'front' | 'back', forcePlay = false) => {
       if (isPlayingAudio) {
         stopAudio();
-        return;
+        if (!forcePlay) return;
       }
       const candidates =
         side === 'back' && audioFiles.back.length > 0
@@ -430,11 +431,11 @@ export const MobileReviewer: React.FC<MobileReviewerProps> = ({
         : audioFiles.front.length > 0;
     if (!hasAudio) return;
     const timer = window.setTimeout(() => {
-      void playCardAudio(revealed ? 'back' : 'front');
+      void playCardAudio(revealed ? 'back' : 'front', true);
     }, 260);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentCard?.id, revealed, mobile.autoPlayAudio]);
+  }, [cardIdentityKey, revealed, mobile.autoPlayAudio]);
 
   const ratingPreviews = useMemo(() => {
     if (!currentCard) return null;

@@ -702,3 +702,108 @@ test('resolveDeckConfig & buildDeckTree honor shared preset daily limits when pr
   const tree = buildDeckTree([deckWithStaleLimits], cards, now, { deckConfigs: [sharedPreset] });
   assert.equal(tree[0]?.counts.newCount, 12);
 });
+
+test('Audit Onda 4+5: templateRenderer prototype/FrontSide isolation, clock-skew settings stamp, NaN FSRS weights & virtualSession queue', () => {
+  const now = Date.now();
+  const rendered = renderCardContent({
+    notetype: {
+      kind: 'normal',
+      css: '',
+      fields: [
+        { name: 'Front', ord: 0 },
+        { name: 'Back', ord: 1 },
+      ],
+      templates: [
+        {
+          ord: 0,
+          name: 'Card 1',
+          qfmt: '{{#toString}}LEAK{{/toString}}{{toString}}{{Front}}',
+          afmt: '{{FrontSide}}<hr id="answer">{{Back}}',
+        },
+      ],
+    },
+    fields: ['Literal {{Back}} <img src="/api/media/pic.png"> {{tts en:toString}}', 'SECRET_BACK'],
+    cardOrd: 0,
+    mediaBaseUrl: 'https://anki.orizn.digital/api/media',
+  });
+  assert.ok(!rendered.questionHtml.includes('LEAK'));
+  assert.ok(!rendered.questionHtml.includes('function toString'));
+  assert.ok(rendered.questionHtml.includes('https://anki.orizn.digital/api/media/pic.png'));
+  // Literal `{{Back}}` inside Front must NOT be expanded to `SECRET_BACK` inside `{{FrontSide}}`
+  const [frontPart, backPart] = rendered.answerHtml.split('<hr id="answer">');
+  assert.ok(frontPart.includes('Literal {{Back}}'));
+  assert.ok(!frontPart.includes('SECRET_BACK'));
+  assert.equal(backPart, 'SECRET_BACK');
+
+  // Clock-skew protection in stampSettingsDomains
+  const futureTs = now + 3_600_000;
+  const aheadPrev = {
+    ...createDefaultUserSettings(),
+    themeName: 'Nord',
+    updatedAt: futureTs,
+    sectionUpdatedAt: { ui: futureTs },
+  };
+  const stamped = stampSettingsDomains(
+    aheadPrev,
+    { ...aheadPrev, themeName: 'Dracula' },
+    now
+  );
+  assert.ok((stamped.sectionUpdatedAt?.ui ?? 0) > futureTs);
+  const merged = mergeUserSettingsByDomain(aheadPrev, stamped);
+  assert.equal(merged.themeName, 'Dracula');
+
+  // NaN in custom FSRS weights must fall back safely instead of corrupting card
+  const nanWeights = Array.from({ length: 19 }, (_, i) => (i === 0 ? Number.NaN : 0.5));
+  const reviewed = applyCardReview(makeNewCard('c-nan', 'n-nan', 'd1', now), 3, 1000, {
+    ...createDefaultDeckConfig(now),
+    fsrsWeights: nanWeights,
+  });
+  assert.ok(Number.isFinite(reviewed.updatedCard.stability));
+  assert.ok(Number.isFinite(reviewed.updatedCard.difficulty));
+  assert.ok(Number.isFinite(reviewed.updatedCard.due));
+
+  // virtualSession bypasses daily quota, includes future reviews, and preserves caller sort order
+  const deck: Deck = {
+    id: 'd-v',
+    name: 'Virtual',
+    description: '',
+    icon: '',
+    accentColor: '',
+    favorite: false,
+    newLimitPerDay: 1,
+    reviewLimitPerDay: 1,
+    presetId: 'preset-tight',
+    updatedAt: now,
+    usn: 1,
+  };
+  const tightPreset = {
+    ...createDefaultDeckConfig(now),
+    id: 'preset-tight',
+    newPerDay: 0,
+    reviewsPerDay: 0,
+  };
+  const futureRev: Card = {
+    ...makeNewCard('c-future', 'n-f', 'd-v', now),
+    state: 2,
+    due: now + 10 * 86_400_000,
+    scheduledDays: 10,
+    stability: 10,
+    difficulty: 5,
+    reps: 2,
+  };
+  const newOne = makeNewCard('c-new-1', 'n-1', 'd-v', now);
+  const vq = buildAnkiStudyQueue({
+    cards: [futureRev, newOne],
+    decks: [deck],
+    deckConfigs: [tightPreset],
+    targetDeckId: null,
+    nowMs: now,
+    virtualSession: true,
+  });
+  assert.deepEqual(
+    vq.queue.map((c) => c.id),
+    ['c-future', 'c-new-1']
+  );
+  assert.equal(vq.counts.reviewCount, 1);
+  assert.equal(vq.counts.newCount, 1);
+});

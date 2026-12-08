@@ -12,15 +12,35 @@ export interface RateLimitOptions {
 
 const MAX_TRACKED_IPS = 20_000;
 
-export function parseTrustProxy(): boolean {
-  const raw = (process.env.KORTEX_TRUST_PROXY || process.env.OMUSUBI_TRUST_PROXY || '').trim().toLowerCase();
-  if (raw === 'true' || raw === '1') return true;
-  if (raw === 'false' || raw === '0') return false;
-  return process.env.NODE_ENV === 'production';
+export type TrustProxyConfig =
+  | boolean
+  | string
+  | string[]
+  | ((address: string, hop: number) => boolean);
+
+export function parseTrustProxy(): TrustProxyConfig {
+  const raw = (process.env.KORTEX_TRUST_PROXY || process.env.OMUSUBI_TRUST_PROXY || '').trim();
+  const lower = raw.toLowerCase();
+  if (lower === 'false' || lower === '0') return false;
+  if (lower === 'true') return true;
+  if (/^[1-9]\d*$/.test(raw)) {
+    const hops = Number.parseInt(raw, 10);
+    return (_address: string, hop: number) => hop < hops;
+  }
+  if (raw.includes(',')) {
+    const list = raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return list.length > 0 ? list : false;
+  }
+  if (raw.length > 0) return raw;
+  return process.env.NODE_ENV === 'production' ? (_address: string, hop: number) => hop < 1 : false;
 }
 
 export function getClientIp(req: FastifyRequest): string {
-  if (parseTrustProxy() && process.env.KORTEX_TRUST_CLOUDFLARE === 'true') {
+  const trustCf = (process.env.KORTEX_TRUST_CLOUDFLARE || '').trim().toLowerCase() === 'true';
+  if (parseTrustProxy() !== false && trustCf) {
     const cfIp = req.headers['cf-connecting-ip'];
     if (typeof cfIp === 'string' && cfIp.trim()) return cfIp.trim().slice(0, 64);
   }
@@ -28,7 +48,9 @@ export function getClientIp(req: FastifyRequest): string {
 }
 
 function setBounded<T>(map: Map<string, T>, key: string, value: T): void {
-  if (!map.has(key) && map.size >= MAX_TRACKED_IPS) {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= MAX_TRACKED_IPS) {
     const oldestKey = map.keys().next().value;
     if (oldestKey !== undefined) map.delete(oldestKey);
   }
@@ -55,6 +77,8 @@ export function registerSecurityAndRateLimits(
 
   const authBuckets = new Map<string, WindowEntry>();
   const apiBuckets = new Map<string, WindowEntry>();
+  const streamBuckets = new Map<string, WindowEntry>();
+  const streamLimit = Math.max(1200, apiLimit * 4);
 
   const cleanupTimer = setInterval(() => {
     const now = Date.now();
@@ -66,6 +90,11 @@ export function registerSecurityAndRateLimits(
     for (const [k, v] of apiBuckets.entries()) {
       if (v.timestamps.every((t) => now - t > 60_000)) {
         apiBuckets.delete(k);
+      }
+    }
+    for (const [k, v] of streamBuckets.entries()) {
+      if (v.timestamps.every((t) => now - t > 60_000)) {
+        streamBuckets.delete(k);
       }
     }
   }, 120_000);
@@ -135,12 +164,23 @@ export function registerSecurityAndRateLimits(
       return;
     }
 
-    // 2. General API Sliding-Window Rate Limit (high-throughput allowance for chunked binary stream & static media GETs)
-    const isExemptStream =
-      urlPath.startsWith('/api/apkg/upload/chunk') ||
-      urlPath.startsWith('/api/apkg/upload/status/') ||
+    // 2. General API Sliding-Window Rate Limit (dedicated high-ceiling bucket for chunk uploads, status polling & media GETs)
+    const isHighThroughputStream =
+      (req.method === 'POST' && urlPath === '/api/apkg/upload/chunk') ||
+      (req.method === 'GET' && urlPath.startsWith('/api/apkg/upload/status/')) ||
       (req.method === 'GET' && urlPath.startsWith('/api/media/'));
-    if (!isExemptStream) {
+    if (isHighThroughputStream) {
+      const sEntry = streamBuckets.get(ip) || { timestamps: [], blockedUntil: 0 };
+      sEntry.timestamps = sEntry.timestamps.filter((t) => now - t < 60_000);
+      if (sEntry.timestamps.length >= streamLimit) {
+        reply.header('Retry-After', '60');
+        return reply.code(429).send({
+          error: 'Limite temporário de transferências atingido. Aguarde alguns instantes.',
+        });
+      }
+      sEntry.timestamps.push(now);
+      setBounded(streamBuckets, ip, sEntry);
+    } else {
       const apiEntry = apiBuckets.get(ip) || { timestamps: [], blockedUntil: 0 };
       apiEntry.timestamps = apiEntry.timestamps.filter((t) => now - t < 60_000);
       if (apiEntry.timestamps.length >= apiLimit) {

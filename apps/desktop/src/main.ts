@@ -14,6 +14,7 @@ import {
   net,
   protocol,
   screen,
+  session,
   shell,
   Tray,
 } from 'electron';
@@ -158,8 +159,15 @@ function scheduleSaveWindowState(win: BrowserWindow): void {
   }, 400);
 }
 
+let deepLinkListenerReady = false;
+
 function showAndFocusMainWindow(): void {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (app.isReady()) {
+      createMainWindow();
+    }
+    return;
+  }
   if (mainWindow.isMinimized()) {
     mainWindow.restore();
   }
@@ -170,10 +178,10 @@ function showAndFocusMainWindow(): void {
 function canonicalPackagePath(rawPath: string): string | null {
   const cleaned = rawPath.trim();
   if (!cleaned) return null;
-  const lower = cleaned.toLowerCase();
-  if (!lower.endsWith('.apkg') && !lower.endsWith('.colpkg')) return null;
   try {
     const resolved = fs.realpathSync(path.resolve(cleaned));
+    const resolvedLower = resolved.toLowerCase();
+    if (!resolvedLower.endsWith('.apkg') && !resolvedLower.endsWith('.colpkg')) return null;
     if (!fs.statSync(resolved).isFile()) return null;
     return resolved;
   } catch {
@@ -199,13 +207,22 @@ function queueDeepLink(rawUrl: string, notifyRenderer: boolean): boolean {
   const trimmed = rawUrl.trim();
   const lower = trimmed.toLowerCase();
   if (!lower.startsWith('kortex://') && !lower.startsWith('omusubi://')) return false;
-  if (notifyRenderer && mainWindow && !mainWindow.isDestroyed()) {
+  if (
+    notifyRenderer &&
+    deepLinkListenerReady &&
+    mainWindow &&
+    !mainWindow.isDestroyed() &&
+    !mainWindow.webContents.isLoading()
+  ) {
     showAndFocusMainWindow();
     mainWindow.webContents.send('kortex:deep-link', trimmed);
     return true;
   }
   if (!pendingDeepLinks.includes(trimmed)) {
     pendingDeepLinks.push(trimmed);
+  }
+  if (notifyRenderer && mainWindow && !mainWindow.isDestroyed()) {
+    showAndFocusMainWindow();
   }
   return true;
 }
@@ -446,6 +463,10 @@ function registerStaticAppProtocol(): void {
   const cspHeader = buildAppContentSecurityPolicy();
 
   protocol.handle(APP_SCHEME, async (request) => {
+    const method = (request.method || 'GET').toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD') {
+      return new Response('Method Not Allowed', { status: 405 });
+    }
     let parsed: URL;
     try {
       parsed = new URL(request.url);
@@ -453,7 +474,7 @@ function registerStaticAppProtocol(): void {
       return new Response('Bad Request', { status: 400 });
     }
 
-    if (parsed.hostname !== APP_HOST) {
+    if (parsed.origin !== APP_ORIGIN) {
       return new Response('Forbidden', { status: 403 });
     }
 
@@ -465,37 +486,52 @@ function registerStaticAppProtocol(): void {
     }
 
     const relative = decodedPath === '/' ? 'index.html' : decodedPath.replace(/^\/+/, '');
+    // Reject colons (Windows NTFS `::$DATA` ADS), control chars, and backslashes
+    if (/[:\\\u0000-\u001f\u007f]/.test(relative)) {
+      return new Response('Forbidden', { status: 403 });
+    }
     let candidate = path.resolve(distRoot, relative);
     if (candidate !== distRoot && !candidate.startsWith(distRoot + path.sep)) {
       return new Response('Forbidden', { status: 403 });
     }
 
-    const existsAsFile = fs.existsSync(candidate) && fs.statSync(candidate).isFile();
-    if (!existsAsFile) {
-      const ext = path.extname(relative).toLowerCase();
-      if (relative.startsWith('assets/') || (ext && ext !== '.html')) {
-        return new Response('Not Found', { status: 404 });
+    try {
+      const existsAsFile = fs.existsSync(candidate) && fs.statSync(candidate).isFile();
+      if (!existsAsFile) {
+        const ext = path.extname(relative).toLowerCase();
+        if (relative.startsWith('assets/') || (ext && ext !== '.html' && !relative.startsWith('share/'))) {
+          return new Response('Not Found', { status: 404 });
+        }
+        candidate = path.join(distRoot, 'index.html');
+        if (!fs.existsSync(candidate)) {
+          return new Response('Kortex web bundle não encontrado. Execute `pnpm --filter @kortex/web build`.', {
+            status: 500,
+            headers: { 'content-type': 'text/plain; charset=utf-8' },
+          });
+        }
       }
-      candidate = path.join(distRoot, 'index.html');
-      if (!fs.existsSync(candidate)) {
-        return new Response('Kortex web bundle não encontrado. Execute `pnpm --filter @kortex/web build`.', {
-          status: 500,
-          headers: { 'content-type': 'text/plain; charset=utf-8' },
-        });
-      }
-    }
 
-    const upstream = await net.fetch(pathToFileURL(candidate).toString());
-    if (path.extname(candidate).toLowerCase() === '.html') {
+      const upstream = await net.fetch(pathToFileURL(candidate).toString());
       const headers = new Headers(upstream.headers);
-      headers.set('Content-Security-Policy', cspHeader);
-      return new Response(upstream.body, {
+      headers.set('X-Content-Type-Options', 'nosniff');
+      const contentType = (headers.get('content-type') || '').toLowerCase();
+      const extLower = path.extname(candidate).toLowerCase();
+      if (
+        extLower === '.html' ||
+        extLower === '.svg' ||
+        contentType.includes('text/html') ||
+        contentType.includes('image/svg+xml')
+      ) {
+        headers.set('Content-Security-Policy', cspHeader);
+      }
+      return new Response(method === 'HEAD' ? null : upstream.body, {
         status: upstream.status,
         statusText: upstream.statusText,
         headers,
       });
+    } catch {
+      return new Response('Internal Server Error', { status: 500 });
     }
-    return upstream;
   });
 }
 
@@ -590,23 +626,39 @@ function createMainWindow(): void {
     },
   });
 
-  if (state.isMaximized) {
-    win.maximize();
-  }
-
   win.setMenuBarVisibility(false);
 
-  const startedHidden = process.argv.includes('--autostart') && minimizeToTray;
+  const openedAtLogin =
+    process.argv.includes('--autostart') ||
+    (process.platform === 'darwin' && Boolean(app.getLoginItemSettings().wasOpenedAtLogin));
+  const startedHidden = openedAtLogin && minimizeToTray && tray !== null;
+  let shouldMaximizeOnShow = Boolean(state.isMaximized);
   win.once('ready-to-show', () => {
     if (!startedHidden) {
+      if (shouldMaximizeOnShow) {
+        shouldMaximizeOnShow = false;
+        win.maximize();
+      }
       win.show();
     }
+  });
+  win.on('show', () => {
+    if (shouldMaximizeOnShow) {
+      shouldMaximizeOnShow = false;
+      win.maximize();
+    }
+  });
+  win.webContents.on('did-start-loading', () => {
+    deepLinkListenerReady = false;
   });
 
   win.on('resize', () => scheduleSaveWindowState(win));
   win.on('move', () => scheduleSaveWindowState(win));
   win.on('closed', () => {
-    if (mainWindow === win) mainWindow = null;
+    if (mainWindow === win) {
+      mainWindow = null;
+      deepLinkListenerReady = false;
+    }
   });
 
   win.on('close', (event) => {
@@ -618,9 +670,14 @@ function createMainWindow(): void {
       return;
     }
 
-    if (minimizeToTray) {
+    if (minimizeToTray && tray !== null) {
       event.preventDefault();
       win.hide();
+      return;
+    }
+
+    // On macOS, clicking the red close button closes the window without force-quitting the app
+    if (process.platform === 'darwin') {
       return;
     }
 
@@ -640,9 +697,10 @@ function createMainWindow(): void {
     openSafeExternalUrl(targetUrl);
   });
 
-  win.webContents.on('will-redirect', (event, targetUrl) => {
-    if (isAllowedInternalNavigation(targetUrl)) return;
-    event.preventDefault();
+  win.webContents.on('will-redirect', (details) => {
+    if (!details.isMainFrame) return;
+    if (isAllowedInternalNavigation(details.url)) return;
+    details.preventDefault();
   });
 
   win.webContents.on('will-attach-webview', (event) => {
@@ -660,7 +718,8 @@ function createMainWindow(): void {
 }
 
 function setLinuxAutostart(enabled: boolean): void {
-  const autostartDir = path.join(os.homedir(), '.config', 'autostart');
+  const xdgConfig = process.env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), '.config');
+  const autostartDir = path.join(xdgConfig, 'autostart');
   const desktopFile = path.join(autostartDir, 'kortex.desktop');
   if (!enabled) {
     try {
@@ -671,7 +730,13 @@ function setLinuxAutostart(enabled: boolean): void {
     return;
   }
   const rawExec = process.env.APPIMAGE || process.execPath;
-  const execPath = rawExec.replace(/"/g, '\\"');
+  if (/[\r\n]/.test(rawExec)) return;
+  const execPath = rawExec
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\$/g, '\\$')
+    .replace(/`/g, '\\`')
+    .replace(/%/g, '%%');
   const contents = [
     '[Desktop Entry]',
     'Type=Application',
@@ -731,9 +796,14 @@ function registerIpcHandlers(): void {
       return;
     }
     try {
+      const loginPath =
+        process.platform === 'win32'
+          ? process.env.PORTABLE_EXECUTABLE_FILE || process.execPath
+          : undefined;
       app.setLoginItemSettings({
         openAtLogin: flag,
-        args: ['--autostart'],
+        ...(loginPath ? { path: loginPath } : {}),
+        ...(process.platform === 'win32' ? { args: ['--autostart'] } : {}),
       });
     } catch {
       // Non-fatal on unsupported environments
@@ -767,7 +837,51 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('desktop:take-pending-deep-links', (event) => {
     assertTrustedIpcSender(event);
+    deepLinkListenerReady = true;
     return pendingDeepLinks.splice(0, pendingDeepLinks.length);
+  });
+}
+
+function configureSessionPermissions(): void {
+  const allowedPerms = new Set(['media', 'notifications', 'clipboard-sanitized-write']);
+  const isTrustedPermOrigin = (rawUrl: string): boolean => {
+    if (!rawUrl) return false;
+    try {
+      const origin = new URL(rawUrl).origin;
+      if (origin === APP_ORIGIN) return true;
+      const devUrl = getDevServerUrl();
+      if (devUrl && origin === new URL(devUrl).origin) return true;
+      return false;
+    } catch {
+      return false;
+    }
+  };
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    const reqUrl = details?.requestingUrl || webContents.getURL();
+    if (!isTrustedPermOrigin(reqUrl) || !allowedPerms.has(permission)) {
+      callback(false);
+      return;
+    }
+    if (
+      permission === 'media' &&
+      details &&
+      'mediaTypes' in details &&
+      Array.isArray(details.mediaTypes) &&
+      details.mediaTypes.includes('video')
+    ) {
+      callback(false);
+      return;
+    }
+    callback(true);
+  });
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin, details) => {
+    if (!isTrustedPermOrigin(requestingOrigin) || !allowedPerms.has(permission)) {
+      return false;
+    }
+    if (permission === 'media' && details?.mediaType === 'video') {
+      return false;
+    }
+    return true;
   });
 }
 
@@ -776,6 +890,7 @@ void app.whenReady().then(() => {
   if (app.isPackaged) {
     app.setAsDefaultProtocolClient('kortex');
   }
+  configureSessionPermissions();
   registerStaticAppProtocol();
   registerIpcHandlers();
   createSystemTray();
@@ -791,7 +906,7 @@ void app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin' && !minimizeToTray) {
+  if (process.platform !== 'darwin' && (!minimizeToTray || tray === null)) {
     app.quit();
   }
 });

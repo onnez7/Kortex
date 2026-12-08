@@ -24,6 +24,7 @@ export async function registerOpsRoutes(
   db: OmusubiDatabase
 ): Promise<void> {
   let lastManualBackupAt = 0;
+  let lastPragmaCheckAt = 0;
   /**
    * Maintenance: Check Media & Check Database
    */
@@ -44,7 +45,12 @@ export async function registerOpsRoutes(
   app.post('/api/maintenance/check-db', async (req, reply) => {
     const user = requireAuth(req, reply);
     if (!user) return;
-    return db.checkDatabaseIntegrity(user.sub);
+    const now = Date.now();
+    const canRunPragma = db.isUserAdmin(user.sub) && now - lastPragmaCheckAt >= 60_000;
+    if (canRunPragma) {
+      lastPragmaCheckAt = now;
+    }
+    return db.checkDatabaseIntegrity(user.sub, { runPragmaCheck: canRunPragma });
   });
 
   /**
@@ -102,9 +108,22 @@ export async function registerOpsRoutes(
       return reply.code(404).send({ error: 'Arquivo de mídia não encontrado.' });
     }
 
-    const stat = fs.statSync(resolvedPath);
+    // Canonicalize via realpathSync so restored symlinks inside /data/media cannot escape userMediaRoot
+    let realRoot: string;
+    let realFile: string;
+    try {
+      realRoot = fs.realpathSync(userMediaRoot);
+      realFile = fs.realpathSync(resolvedPath);
+    } catch {
+      return reply.code(404).send({ error: 'Arquivo de mídia não encontrado.' });
+    }
+    if (!realFile.startsWith(realRoot + path.sep)) {
+      return reply.code(403).send({ error: 'Acesso ao arquivo negado.' });
+    }
+
+    const stat = fs.statSync(realFile);
     const totalSize = stat.size;
-    const mimeType = guessMimeType(resolvedPath);
+    const mimeType = guessMimeType(realFile);
 
     reply.header('Content-Type', mimeType);
     reply.header('Content-Security-Policy', "default-src 'none'; sandbox");
@@ -130,11 +149,11 @@ export async function registerOpsRoutes(
       reply.code(206);
       reply.header('Content-Range', `bytes ${start}-${end}/${totalSize}`);
       reply.header('Content-Length', String(end - start + 1));
-      return reply.send(fs.createReadStream(resolvedPath, { start, end }));
+      return reply.send(fs.createReadStream(realFile, { start, end }));
     }
 
     reply.header('Content-Length', String(totalSize));
-    return reply.send(fs.createReadStream(resolvedPath));
+    return reply.send(fs.createReadStream(realFile));
   });
 
   app.post('/api/admin/backup', async (req, reply) => {

@@ -105,9 +105,6 @@ export async function createServer(
     'https://localhost',
     'capacitor://localhost',
     'kortex-app://app',
-    'tauri://localhost',
-    'http://tauri.localhost',
-    'https://tauri.localhost',
     ...(!isProd
       ? [
           'http://localhost',
@@ -132,6 +129,7 @@ export async function createServer(
       return cb(null, false);
     },
     credentials: true,
+    exposedHeaders: ['Content-Disposition'],
   });
 
   await app.register(multipart, {
@@ -139,15 +137,6 @@ export async function createServer(
       fileSize: 95 * 1024 * 1024,
     },
   });
-
-  // Accept raw binary body (up to 95 MB) for chunked .apkg upload
-  app.addContentTypeParser(
-    'application/octet-stream',
-    { parseAs: 'buffer', bodyLimit: 95 * 1024 * 1024 },
-    (_req, body, done) => {
-      done(null, body);
-    }
-  );
 
   await registerCoreApiRoutes(app, db);
   await registerApkgRoutes(app, db);

@@ -44,8 +44,13 @@ async function tryLearnHouseEndpoint(
     },
     body: form.toString(),
     redirect: 'manual',
-    signal: AbortSignal.timeout(5500),
+    signal: AbortSignal.timeout(getLearnHouseTimeoutMs()),
   });
+}
+
+function getLearnHouseTimeoutMs(): number {
+  const raw = Number(process.env.LEARNHOUSE_TIMEOUT_MS || 5500);
+  return Number.isFinite(raw) && raw >= 1000 && raw <= 60_000 ? Math.floor(raw) : 5500;
 }
 
 /**
@@ -57,32 +62,46 @@ export async function authenticateWithLearnHouse(
   emailOrUsername: string,
   password: string
 ): Promise<LearnHouseAuthOutcome> {
-  const internalUrl = process.env.LEARNHOUSE_INTERNAL_URL || 'http://host.docker.internal:8090';
-  const publicUrl = process.env.LEARNHOUSE_PUBLIC_URL || 'https://academy.orizn.digital';
+  const internalUrl = (process.env.LEARNHOUSE_INTERNAL_URL ?? 'http://host.docker.internal:8090').trim();
+  const publicUrl = (process.env.LEARNHOUSE_PUBLIC_URL ?? 'https://academy.orizn.digital').trim();
+  if (!internalUrl && !publicUrl) {
+    return { ok: false, status: 503, reason: 'unreachable' };
+  }
   const publicHost = (() => {
     try {
-      return new URL(publicUrl).host;
+      return new URL(publicUrl || internalUrl).host;
     } catch {
       return 'academy.orizn.digital';
     }
   })();
 
   let res: Response | null = null;
-  try {
-    res = await tryLearnHouseEndpoint(internalUrl, emailOrUsername, password, {
-      Host: publicHost,
-      'X-Forwarded-Proto': 'https',
-    });
-    // If nginx returned a redirect (301/302/307/308) or upstream 5xx, fallback to public HTTPS URL
-    if ((res.status >= 300 && res.status < 400) || res.status >= 500) {
-      res = await tryLearnHouseEndpoint(publicUrl, emailOrUsername, password);
+  let triedPublic = false;
+  if (internalUrl) {
+    try {
+      res = await tryLearnHouseEndpoint(internalUrl, emailOrUsername, password, {
+        Host: publicHost,
+        'X-Forwarded-Proto': 'https',
+      });
+      // If nginx returned a redirect (301/302/307/308) or upstream 5xx, fallback once to public HTTPS URL
+      if (((res.status >= 300 && res.status < 400) || res.status >= 500) && publicUrl && publicUrl !== internalUrl) {
+        void res.body?.cancel().catch(() => {});
+        res = null;
+      }
+    } catch {
+      res = null;
     }
-  } catch {
+  }
+  if (!res && publicUrl && !triedPublic) {
+    triedPublic = true;
     try {
       res = await tryLearnHouseEndpoint(publicUrl, emailOrUsername, password);
     } catch {
       return { ok: false, status: 503, reason: 'unreachable' };
     }
+  }
+  if (!res) {
+    return { ok: false, status: 503, reason: 'unreachable' };
   }
 
   if (res.status === 429) {

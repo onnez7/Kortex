@@ -168,13 +168,22 @@ export function resolveMediaUrl(pathOrUrl: string): string {
     return trimmed;
   }
 
-  const sep = trimmed.includes('?') ? '&' : '?';
-  const normalized = trimmed.startsWith('/')
-    ? trimmed
-    : `/api/media/${encodeURIComponent(trimmed)}`;
+  // Never attach `?token=<JWT>` to protocol-relative URLs (`//evil.test/...` or `/\evil.test/...`)
+  if (trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+    return '';
+  }
+
+  const hashIdx = trimmed.indexOf('#');
+  const beforeHash = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
+  const hashPart = hashIdx >= 0 ? trimmed.slice(hashIdx) : '';
+
+  const normalized = beforeHash.startsWith('/')
+    ? beforeHash
+    : `/api/media/${encodeURIComponent(beforeHash)}`;
+  const sep = normalized.includes('?') ? '&' : '?';
   return needsQueryToken
-    ? `${base}${normalized}${sep}token=${encodeURIComponent(token)}`
-    : `${base}${normalized}`;
+    ? `${base}${normalized}${sep}token=${encodeURIComponent(token)}${hashPart}`
+    : `${base}${normalized}${hashPart}`;
 }
 
 export class ApiHttpError extends Error {

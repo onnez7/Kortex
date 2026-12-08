@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Copy, Sliders, Sparkles, Trash2, X } from 'lucide-react';
 import {
   createDefaultDeckConfig,
+  getStudyDayDateString,
   simulateFsrsWorkload,
   type Card,
   type Deck,
@@ -18,6 +19,7 @@ interface DeckOptionsModalProps {
   cards: Card[];
   revlogs: ReviewLogEntry[];
   deckConfigs: DeckConfig[];
+  rolloverHour?: number;
   onSavePreset: (preset: DeckConfig, assignToDeckId?: string) => Promise<void>;
   onDeletePreset: (presetId: string) => Promise<void>;
   onApplyToSubdecks: (rootDeckName: string, presetId: string) => Promise<void>;
@@ -42,6 +44,7 @@ export const DeckOptionsModal: React.FC<DeckOptionsModalProps> = ({
   cards,
   revlogs,
   deckConfigs,
+  rolloverHour = 4,
   onSavePreset,
   onDeletePreset,
   onApplyToSubdecks,
@@ -61,12 +64,10 @@ export const DeckOptionsModal: React.FC<DeckOptionsModalProps> = ({
     [deckConfigs]
   );
 
-  const todayStr = useMemo(() => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-      d.getDate()
-    ).padStart(2, '0')}`;
-  }, []);
+  const todayStr = useMemo(
+    () => getStudyDayDateString(Date.now(), rolloverHour),
+    [rolloverHour, isOpen]
+  );
 
   useEffect(() => {
     if (!isOpen) return;

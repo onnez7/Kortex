@@ -17,6 +17,7 @@ interface AuthModalProps {
   onClose: () => void;
   onConnected: (username: string) => Promise<void>;
   onDisconnected: () => void;
+  onLogoutAllDevices?: () => Promise<void>;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
@@ -24,6 +25,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onClose,
   onConnected,
   onDisconnected,
+  onLogoutAllDevices,
 }) => {
   const [serverUrl, setServerUrl] = useState(getServerBaseUrl());
   const [username, setUsername] = useState(getStoredUsername() || '');
@@ -97,8 +99,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 onClick={async () => {
                   setLoading(true);
                   try {
-                    await logoutAllDevicesApi();
-                    onDisconnected();
+                    if (onLogoutAllDevices) {
+                      await onLogoutAllDevices();
+                    } else {
+                      await logoutAllDevicesApi();
+                      onDisconnected();
+                    }
                     onClose();
                   } finally {
                     setLoading(false);
